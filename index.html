@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion Fields vs Motion Matching</title>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<script defer src="vendor/katex/katex.min.js"></script>
+<script defer src="vendor/katex/contrib/auto-render.min.js"></script>
+<style>
+:root {
+  --bg: #fbfaf7;
+  --surface: #ffffff;
+  --surface-2: #f3f1ec;
+  --text: #1d1d1b;
+  --muted: #5f5d57;
+  --faint: #8d8a82;
+  --line: #e3e0d8;
+  --accent: #2f5fd0;
+  --mf: #0f7f73;
+  --mf-soft: #e3f3f0;
+  --mm: #b4531a;
+  --mm-soft: #fbece2;
+  --lmm: #6b46c1;
+  --lmm-soft: #eee8fa;
+  --warn: #9a6700;
+  --warn-soft: #fff4d6;
+  --code-bg: #f1efe9;
+  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141413;
+    --surface: #1c1c1a;
+    --surface-2: #23231f;
+    --text: #ecebe6;
+    --muted: #b0ada4;
+    --faint: #85827a;
+    --line: #34332e;
+    --accent: #7aa2ff;
+    --mf: #4fc7b8;
+    --mf-soft: #15302c;
+    --mm: #f0905a;
+    --mm-soft: #352219;
+    --lmm: #b39af2;
+    --lmm-soft: #2a2340;
+    --warn: #e8b53c;
+    --warn-soft: #33290f;
+    --code-bg: #262622;
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141413; --surface: #1c1c1a; --surface-2: #23231f; --text: #ecebe6; --muted: #b0ada4; --faint: #85827a;
+  --line: #34332e; --accent: #7aa2ff; --mf: #4fc7b8; --mf-soft: #15302c; --mm: #f0905a; --mm-soft: #352219;
+  --lmm: #b39af2; --lmm-soft: #2a2340; --warn: #e8b53c; --warn-soft: #33290f; --code-bg: #262622; --shadow: none;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Segoe UI", sans-serif;
+  font-size: 16px; line-height: 1.72; -webkit-font-smoothing: antialiased;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88em; background: var(--code-bg); padding: .1em .35em; border-radius: 4px; }
+.layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 48px; max-width: 1240px; margin: 0 auto; padding: 0 32px; }
+nav.toc { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 40px 0 40px; font-size: 13.5px; }
+nav.toc .toc-title { font-weight: 700; color: var(--muted); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 10px; }
+nav.toc a { display: block; color: var(--muted); padding: 3px 0 3px 10px; border-left: 2px solid transparent; line-height: 1.45; }
+nav.toc a.sub { padding-left: 22px; font-size: 12.5px; color: var(--faint); }
+nav.toc a.active { color: var(--text); border-left-color: var(--accent); text-decoration: none; }
+nav.toc a:hover { color: var(--text); text-decoration: none; }
+main { padding: 40px 0 120px; min-width: 0; max-width: 900px; }
+header.hero { padding-bottom: 28px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.eyebrow { font-size: 13px; color: var(--muted); letter-spacing: .02em; }
+h1 { font-size: 34px; line-height: 1.25; margin: 8px 0 12px; letter-spacing: -.01em; }
+h1 .vs { color: var(--faint); font-weight: 500; }
+.hero p { color: var(--muted); margin: 0; max-width: 720px; }
+.pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.pill { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--surface); }
+.pill.mf { color: var(--mf); border-color: color-mix(in srgb, var(--mf) 40%, transparent); background: var(--mf-soft); }
+.pill.mm { color: var(--mm); border-color: color-mix(in srgb, var(--mm) 40%, transparent); background: var(--mm-soft); }
+.pill.lmm { color: var(--lmm); border-color: color-mix(in srgb, var(--lmm) 40%, transparent); background: var(--lmm-soft); }
+section { padding-top: 40px; }
+h2 { font-size: 25px; line-height: 1.3; margin: 0 0 6px; letter-spacing: -.005em; }
+h2 .num { color: var(--faint); font-weight: 500; margin-right: 6px; }
+.lede { color: var(--muted); margin: 0 0 18px; }
+h3 { font-size: 18px; margin: 30px 0 8px; }
+h4 { font-size: 15.5px; margin: 20px 0 6px; color: var(--muted); }
+p { margin: 10px 0; }
+ul, ol { padding-left: 22px; margin: 8px 0; }
+li { margin: 4px 0; }
+.math { overflow-x: auto; overflow-y: hidden; padding: 4px 2px; }
+.katex-display { margin: 12px 0; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+.katex { font-size: 1.06em; }
+.box { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 16px 20px; margin: 16px 0; box-shadow: var(--shadow); }
+.box > :first-child { margin-top: 0; }
+.box > :last-child { margin-bottom: 0; }
+.box.key { border-left: 4px solid var(--accent); }
+.box.mf { border-left: 4px solid var(--mf); }
+.box.mm { border-left: 4px solid var(--mm); }
+.box.lmm { border-left: 4px solid var(--lmm); }
+.box.warn { border-left: 4px solid var(--warn); background: var(--warn-soft); }
+.box .label { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.mine { font-size: 12px; color: var(--faint); border: 1px dashed var(--line); padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.tldr-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin: 16px 0; }
+.tldr-grid .cell { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.tldr-grid .cell h4 { margin: 0 0 6px; color: var(--text); font-size: 15px; }
+.tldr-grid .cell .row { font-size: 14px; color: var(--muted); margin: 4px 0; }
+.tldr-grid .cell .row b.mf { color: var(--mf); }
+.tldr-grid .cell .row b.mm { color: var(--mm); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+.table-wrap { overflow-x: auto; margin: 14px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: none; }
+th { font-size: 13px; color: var(--muted); font-weight: 700; background: var(--surface-2); position: sticky; top: 0; }
+th.mf { color: var(--mf); } th.mm { color: var(--mm); } th.lmm { color: var(--lmm); }
+td.rowhead { font-weight: 600; white-space: nowrap; color: var(--text); }
+td .katex { font-size: 1em; }
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; margin: 16px 0; align-items: start; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+.card .head { padding: 14px 16px 10px; border-top: 4px solid var(--line); }
+.card.mf .head { border-top-color: var(--mf); }
+.card.mm .head { border-top-color: var(--lmm); }
+.card .head .venue { font-size: 12.5px; color: var(--muted); }
+.card .head .title { font-weight: 700; font-size: 16.5px; line-height: 1.35; margin: 2px 0; }
+.card .head .authors { font-size: 13px; color: var(--muted); }
+.card video { width: 100%; display: block; background: #000; aspect-ratio: 16/9; }
+.card video.sd { aspect-ratio: 3/2; }
+.card .body { padding: 12px 16px 16px; font-size: 14px; }
+.card .links { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13.5px; margin-top: 6px; }
+.card .vlabel { font-size: 12.5px; color: var(--muted); padding: 8px 16px 0; }
+details.pdf { margin: 10px 0 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+details.pdf summary { cursor: pointer; padding: 8px 12px; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+details.pdf iframe { width: 100%; height: 78vh; border: 0; display: block; background: #fff; }
+.figure { margin: 18px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.figure .panels { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+.figure svg { width: 100%; height: auto; display: block; }
+.figure .cap { font-size: 13px; color: var(--muted); margin-top: 8px; }
+.svg-text { fill: var(--text); font-size: 12px; font-family: inherit; }
+.svg-muted { fill: var(--muted); font-size: 11px; font-family: inherit; }
+.svg-title-mm { fill: var(--mm); font-weight: 700; font-size: 13px; font-family: inherit; }
+.svg-title-mf { fill: var(--mf); font-weight: 700; font-size: 13px; font-family: inherit; }
+.rel-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 14px 0; box-shadow: var(--shadow); }
+.rel-card .top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; }
+.rel-card .t { font-weight: 700; font-size: 16px; line-height: 1.4; }
+.rel-card .meta { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.rel-card .rel { font-size: 12.5px; white-space: nowrap; color: var(--muted); }
+.dots { letter-spacing: 1px; color: var(--accent); }
+.dots .off { color: var(--line); }
+.tag { display: inline-block; font-size: 11.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); margin-left: 4px; }
+.tag.yes { color: var(--mf); border-color: color-mix(in srgb, var(--mf) 45%, transparent); }
+.tag.no { color: var(--faint); }
+.rel-card .links { font-size: 13.5px; margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.mention { margin: 10px 0 6px; padding: 10px 14px; border-radius: 8px; background: var(--surface-2); font-size: 14px; border-left: 3px solid var(--line); }
+.mention.yes { border-left-color: var(--mf); }
+.mention .mh { font-weight: 700; font-size: 13px; color: var(--muted); }
+.mention.yes .mh { color: var(--mf); }
+.mention .q { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); font-size: 13.5px; font-style: italic; }
+.mention .where { font-size: 12.5px; color: var(--faint); font-style: normal; }
+td.ok { color: var(--mf); font-weight: 700; white-space: nowrap; }
+td.nok { color: var(--faint); white-space: nowrap; }
+.small { font-size: 13.5px; color: var(--muted); }
+.files li code { background: none; padding: 0; }
+footer { margin-top: 60px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--faint); }
+@media (max-width: 980px) {
+  .layout { grid-template-columns: minmax(0,1fr); padding: 0 16px; gap: 0; }
+  nav.toc { display: none; }
+  main { padding-top: 24px; }
+  .cards, .tldr-grid, .figure .panels { grid-template-columns: minmax(0,1fr); }
+  h1 { font-size: 27px; }
+}
+.vlink { padding: 14px 16px; background: var(--surface-2); font-size: 14px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.yt { width: 100%; aspect-ratio: 16/9; border: 0; display: block; background: #000; }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="목차">
+  <div class="toc-title">목차</div>
+  <a href="#tldr">결론</a>
+  <a href="#sources">원본 PDF · 비디오</a>
+  <a href="#mf">Motion Fields 동역학</a>
+  <a class="sub" href="#mf-state">상태와 연산자</a>
+  <a class="sub" href="#mf-db">DB · 거리 · 이웃</a>
+  <a class="sub" href="#mf-integrate">Action과 적분</a>
+  <a class="sub" href="#mf-drift">Drift correction</a>
+  <a href="#mf-control">Motion Fields 제어 (MDP/RL)</a>
+  <a class="sub" href="#mf-mdp">MDP 정의</a>
+  <a class="sub" href="#mf-bellman">Bellman</a>
+  <a class="sub" href="#mf-vfi">V 표현 · Fitted VI</a>
+  <a class="sub" href="#mf-runtime">런타임 · 섭동</a>
+  <a href="#mm">Motion Matching · LMM</a>
+  <a href="#diff">수식 차이</a>
+  <a class="sub" href="#diff-table">한눈에 비교</a>
+  <a class="sub" href="#diff-policy">정책: 암묵적 Q vs Bellman Q</a>
+  <a class="sub" href="#diff-bridge">두 방법을 잇는 식</a>
+  <a class="sub" href="#diff-scale">MM이 RL을 버린 이유</a>
+  <a href="#lmm-map">LMM ↔ MF 대응</a>
+  <a href="#related">관련 최근 논문</a>
+  <a class="sub" href="#rel-mention">원본 MF 언급 여부</a>
+  <a class="sub" href="#rel-lineage">계보 (개념적 후손)</a>
+  <a class="sub" href="#rel-name">이름이 같은 "Motion Field"</a>
+  <a href="#errata">논문 오타 · 주의</a>
+  <a href="#files">파일 · 출처</a>
+  <a href="greedy.html">부록: greedy 근사 단계별 유도 →</a>
+  <a href="demo/index.html">부록: G1 인터랙티브 데모 →</a>
+</nav>
+
+<main>
+<header class="hero">
+  <div class="eyebrow">논문 비교 노트 · 2026-11-26</div>
+  <h1>Motion Fields <span class="vs">vs</span> Motion Matching</h1>
+  <p>Lee et al. 2010의 Motion Fields를 Motion Matching과 Holden et al. 2020의 Learned Motion Matching과 수식 수준에서 비교합니다. Motion Matching은 이미 안다고 가정하고, Motion Fields는 처음부터 유도합니다.</p>
+  <div class="pill-row">
+    <span class="pill mf">Motion Fields · SIGGRAPH Asia 2010</span>
+    <span class="pill mm">Motion Matching · Clavet 2016</span>
+    <span class="pill lmm">Learned Motion Matching · SIGGRAPH 2020</span>
+  </div>
+</header>
+
+<!-- ============================ TL;DR ============================ -->
+<section id="tldr">
+  <h2><span class="num">0</span>결론</h2>
+  <p class="lede">"사실상 같은 방법이고 RL까지 푼다"는 말은 절반만 맞습니다.</p>
+
+  <div class="box key">
+    <div class="label">같은 점</div>
+    둘 다 구조 없는 mocap DB를 <b>프레임 단위</b>로 다루고, 현재 상태와 비슷한 프레임을 nearest neighbor로 찾아 다음 동작을 정합니다. motion graph처럼 미리 정한 transition 지점이 없습니다. LMM 논문 2.2절도 MM을 "Büttner &amp; Clavet [2015]가 <i>a greedy approximation of the Motion Fields algorithm</i>으로 처음 발표했다"고 소개합니다.
+  </div>
+
+  <div class="tldr-grid">
+    <div class="cell">
+      <h4>① 상태</h4>
+      <div class="row"><b class="mm">MM</b> DB 인덱스 \(i\) 하나 (이산)</div>
+      <div class="row"><b class="mf">MF</b> 연속 pose–velocity 점 \(m=(x,v)\). DB 밖이어도 됨</div>
+    </div>
+    <div class="cell">
+      <h4>② 포즈 생성</h4>
+      <div class="row"><b class="mm">MM</b> DB 포즈 \(Y[i]\) 재생 + 점프 시 inertialization</div>
+      <div class="row"><b class="mf">MF</b> 이웃 k개의 <i>velocity</i>를 블렌딩해 현재 포즈에 적분. DB에 없는 포즈가 나옴</div>
+    </div>
+    <div class="cell">
+      <h4>③ 제어</h4>
+      <div class="row"><b class="mm">MM</b> 목표(미래 궤적)를 feature에 넣고 검색 한 번. RL 없음</div>
+      <div class="row"><b class="mf">MF</b> 검색에 목표 없음. 목표는 reward로만 들어가고, offline fitted value iteration으로 학습한 \(V\)로 매 프레임 결정</div>
+    </div>
+  </div>
+
+  <div class="box mf">
+    <div class="label">부록 페이지</div>
+    <a href="greedy.html"><b>greedy.html</b></a>: MF 수식을 7단계로 바꿔 MM에 도달하는 유도와 숫자 예시입니다. <a href="demo/index.html"><b>demo/</b></a>: motionmatching-g1의 G1 데이터로 MF와 MM을 나란히 돌리면서, 점프(MM)와 흐름(MF)으로 전환이 어떻게 일어나는지 보여 주는 데모입니다. 소스: <a href="https://github.com/whitealex95/motion-fields-vs-mm" target="_blank">GitHub 저장소</a>.
+  </div>
+
+  <div class="box warn">
+    <div class="label">"RL을 푼다"의 범위</div>
+    MF의 RL은 task parameter 1~2차원 grid(방향 18칸, 직선추종 18×13칸), task마다 V를 새로 학습, 상태당 이산 action 15개, 142초(약 4,260프레임) 데이터 규모입니다. 일반적인 RL을 푸는 방법은 아닙니다. MM이 RL을 버린 이유도 바로 이 규모 문제입니다(<a href="#diff-scale">§5.4</a>).
+  </div>
+</section>
+
+<!-- ============================ SOURCES ============================ -->
+<section id="sources">
+  <h2><span class="num">1</span>원본 PDF · 비디오</h2>
+  <p class="lede">논문 PDF와 비디오는 저작권 때문에 이 사이트에 올리지 않고 저자·학회 페이지로 연결합니다.</p>
+
+  <div class="cards">
+    <div class="card mf">
+      <div class="head">
+        <div class="venue">ACM TOG 29(6) · SIGGRAPH Asia 2010</div>
+        <div class="title">Motion Fields for Interactive Character Animation</div>
+        <div class="authors">Yongjoon Lee, Kevin Wampler, Gilbert Bernstein, Jovan Popović, Zoran Popović</div>
+      </div>
+      <div class="vlabel">공식 비디오 (4:39 · 720×480 QuickTime, YouTube 사본 없음)</div>
+      <div class="vlink"><a href="https://grail.cs.washington.edu/projects/motion-fields/movs/motionfields_final.mov" target="_blank">▶ motionfields_final.mov (프로젝트 페이지 원본, 91 MB)</a></div>
+      <div class="body">
+        <div class="links">
+          <a href="https://grail.cs.washington.edu/projects/motion-fields/motion-fields.pdf" target="_blank">PDF (새 탭)</a>
+          <a href="https://grail.cs.washington.edu/projects/motion-fields/" target="_blank">프로젝트 페이지</a>
+          <a href="https://doi.org/10.1145/1882261.1866160" target="_blank">DOI</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mm">
+      <div class="head">
+        <div class="venue">ACM TOG 39(4) · SIGGRAPH 2020</div>
+        <div class="title">Learned Motion Matching</div>
+        <div class="authors">Daniel Holden, Oussama Kanoun, Maksym Perepichka, Tiberiu Popa</div>
+      </div>
+      <div class="vlabel">공식 비디오 (4:15 · YouTube)</div>
+      <iframe class="yt" loading="lazy" src="https://www.youtube-nocookie.com/embed/16CHDQK4W5k" title="Learned Motion Matching" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+      <div class="vlabel">보충 비디오 Extras (2:55 · 1080p · 손실함수/ablation)</div>
+      <div class="vlink"><a href="https://theorangeduck.com/media/uploads/other_stuff/LearnedMotionMatchingExtras.mp4" target="_blank">▶ LearnedMotionMatchingExtras.mp4 (저자 페이지 원본, 326 MB)</a></div>
+      <div class="body">
+        <div class="links">
+          <a href="https://theorangeduck.com/media/uploads/other_stuff/Learned_Motion_Matching.pdf" target="_blank">PDF (새 탭)</a>
+          <a href="https://theorangeduck.com/page/learned-motion-matching" target="_blank">저자 페이지</a>
+          <a href="https://www.youtube.com/watch?v=16CHDQK4W5k" target="_blank">YouTube</a>
+          <a href="https://doi.org/10.1145/3386569.3392440" target="_blank">DOI</a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="small">MF 논문은 PDF 제목이 "…Character <b>Animation</b>"이지만 TOG에 실린 제목은 "Motion Fields for Interactive Character <b>Locomotion</b>"입니다. 2014년 CACM Research Highlights에는 "…Animation" 제목으로 다시 실렸습니다. 인용 DB에서 찾을 때 두 제목을 모두 써야 합니다.</p>
+</section>
+
+<!-- ============================ MF DYNAMICS ============================ -->
+<section id="mf">
+  <h2><span class="num">2</span>Motion Fields: 동역학</h2>
+  <p class="lede">제어 없이 "데이터를 따라 흐르는" 부분입니다. 논문 §3의 수식 번호를 함께 적었습니다.</p>
+
+  <h3 id="mf-state">2.1 상태와 연산자</h3>
+  <p>pose는 root 위치와 쿼터니언 관절 회전, velocity는 프레임 간 차분입니다.</p>
+  $$x=(x_{\text{root}},\,p_0,\,p_1,\dots,p_n),\qquad v=x'\ominus x=\big(x'_{\text{root}}-x_{\text{root}},\;p'_0p_0^{-1},\;\dots,\;p'_np_n^{-1}\big)$$
+  $$x'=x\oplus v\quad(\text{즉 }p'_i=q_i\,p_i),\qquad m=(x,v)$$
+  <p>가중 보간 \({}^{\circ}\!\sum_i w_i x_i\)는 벡터는 lerp, 쿼터니언은 단위 쿼터니언 보간입니다. motion state \(m=(x,v)\)는 "연속한 두 프레임"이고, 물리로 치면 phase space입니다. 논문은 kinematic이라 이를 <i>motion space</i>라 부릅니다.</p>
+
+  <h3 id="mf-db">2.2 DB · 거리 · 이웃</h3>
+  <h4>DB는 transition 샘플의 집합</h4>
+  $$m_i=(x_i,v_i),\quad v_i=x_{i+1}\ominus x_i,\quad y_i=x_{i+2}\ominus x_{i+1}\qquad\Longrightarrow\qquad m_{i+1}=(x_i\oplus v_i,\;y_i)$$
+  <p>각 항목은 "상태 \(m_i\)와, 데이터에서 실제로 이어진 다음 velocity \(y_i\)"의 쌍입니다. 즉 dynamics의 샘플입니다.</p>
+
+  <h4>거리 (eq.1)</h4>
+  $$d(m,m')^2=\beta_{\text{root}}\lVert v_{\text{root}}-v'_{\text{root}}\rVert^2+\beta_0\lVert q_0(\hat u)-q'_0(\hat u)\rVert^2+\sum_{i=1}^{n}\beta_i\lVert p_i(\hat u)-p'_i(\hat u)\rVert^2+\sum_{i=1}^{n}\beta_i\lVert (q_ip_i)(\hat u)-(q'_ip'_i)(\hat u)\rVert^2$$
+  <ul>
+    <li>\(p(\hat u)\)는 단위벡터 \(\hat u\)를 \(p\)로 회전한 결과입니다. 회전 간 거리를 회전된 벡터 간 거리로 잽니다.</li>
+    <li>\(q_ip_i=p'_i\)이므로 3항은 현재 포즈, 4항은 <b>다음 포즈</b>를 비교합니다. 여기에 root 선속도와 각속도가 더해집니다.</li>
+    <li>\(\beta_i\)는 뼈 길이(m), \(\beta_{\text{root}}=\beta_0=0.5\)입니다. root의 월드 위치와 yaw는 빼고(그 속도는 포함) character-local로 비교합니다.</li>
+    <li><b>미래 궤적·목표 항이 없습니다.</b> MM과 갈라지는 출발점이 여기입니다.</li>
+    <li class="small">\(\hat u\) 하나만 쓰면 \(\hat u\)축 둘레의 twist는 거리에 잡히지 않습니다. 논문은 이 부분을 따로 다루지 않습니다.</li>
+  </ul>
+
+  <h4>이웃과 similarity weight (eq.2)</h4>
+  $$\mathcal N(m)=\operatorname{kNN}_d(m),\;k=15,\qquad w_i=\frac{d(m,m_i)^{-2}}{\sum_{j\in\mathcal N(m)}d(m,m_j)^{-2}}\quad\Big(\textstyle\sum_i w_i=1\Big)$$
+
+  <h3 id="mf-integrate">2.3 Action과 적분: "field"의 정체 (eq.3)</h3>
+  $$\mathcal A(m)=\Big\{a\in\mathbb R^k:\ a_i\ge0,\ \textstyle\sum_i a_i=1\Big\}\qquad(\text{이웃들의 볼록결합, simplex})$$
+  $$\mathcal I(m,a)=\Big(\;x\oplus{}^{\circ}\!\sum_i a_i v_i\;,\;\;{}^{\circ}\!\sum_i a_i y_i\;\Big)$$
+  <ul>
+    <li><b>새 포즈</b>는 현재 포즈 + 이웃 velocity의 블렌드입니다. 이웃의 포즈 \(x_i\)는 쓰지 않습니다(velocity transfer).</li>
+    <li><b>새 velocity</b>는 이웃들의 "다음 속도" \(y_i\)의 블렌드입니다. 결과적으로 dynamics \(m_{t+1}=f(m_t)\)를 kNN regression으로 근사한 것입니다.</li>
+    <li>보통의 vector field는 상태마다 속도 하나를 줍니다. MF는 상태마다 <b>다음 상태의 집합</b> \(\{\mathcal I(m,a):a\in\mathcal A(m)\}\)을 주고, 그중 하나를 골라 한 프레임 흐릅니다. 수학적으로는 differential inclusion \(m_{t+1}\in F(m_t)\)에 가깝습니다. <span class="mine">해석</span></li>
+    <li><b>Passive action</b> \(a=w(m)\): 목적 없이 데이터를 따라 흐르는 단일 vector field입니다(논문 표현 "meandering").</li>
+  </ul>
+
+  <div class="box mf">
+    <div class="label">MM과 이어지는 항등식</div>
+    상태가 정확히 DB 위(\(m=m_j\))이고 action이 자기 자신에 대한 one-hot \(e_j\)이면
+    $$\mathcal I(m_j,e_j)=(x_j\oplus v_j,\;y_j)=(x_{j+1},\,v_{j+1})=m_{j+1}.$$
+    이것은 MM의 stepping(\(i\leftarrow i+1\), 재생)과 정확히 같습니다. MF는 "DB 위 + one-hot"이면 재생으로 축소되고, 그 밖에서는 velocity 블렌딩으로 일반화되는 구조입니다.
+  </div>
+
+  <h3 id="mf-drift">2.4 Drift correction (eq.4–6)</h3>
+  <p>velocity만 적분하면 오차가 쌓여 데이터가 없는 영역으로 흘러갑니다. 그래서 최근접 DB 상태 \(\bar m=(\bar x,\bar v)\)(다음 속도 \(\bar y\)) 쪽으로 당깁니다. \(\delta=0.1\)입니다.</p>
+  $$v'=(1-\delta)\,{}^{\circ}\!\sum_i a_iv_i\;\oplus\;\delta\,\big[(\bar x\oplus\bar v)\ominus x\big],\qquad y'=(1-\delta)\,{}^{\circ}\!\sum_i a_iy_i\;\oplus\;\delta\,\bar y,\qquad \mathcal I(m,a)=(x\oplus v',\,y')$$
+  <p>\((1-\delta)A\oplus\delta B\)는 가중치 \((1-\delta,\delta)\)의 보간을 뜻합니다. \((\bar x\oplus\bar v)\)는 최근접 프레임의 다음 포즈이고, \((\bar x\oplus\bar v)\ominus x\)는 현재 포즈에서 그 포즈로 곧장 가는 속도입니다.</p>
+
+  <div class="box">
+    <div class="label">유클리드 근사로 풀기 <span class="mine">해석</span></div>
+    root 위치와 yaw는 정렬돼 있다고 보고 \(\tilde v=\sum_i a_iv_i\)로 두면
+    $$x_{t+1}=x_t+(1-\delta)\tilde v+\delta(\bar x+\bar v-x_t)\;\Longrightarrow\; x_{t+1}-(\bar x+\bar v)=(1-\delta)(x_t-\bar x)+(1-\delta)(\tilde v-\bar v).$$
+    <ul>
+      <li>DB 궤적과의 오프셋이 프레임마다 \(1-\delta=0.9\)배로 감쇠합니다. half-life는 \(\ln 2/(-\ln 0.9)\approx 6.6\)프레임, 30Hz에서 약 0.22초입니다.</li>
+      <li>두 번째 항은 action이 최근접 이웃과 다른 속도를 고르는 만큼 새 오프셋을 주입합니다.</li>
+      <li>\(\delta=1\)이면 \(x_{t+1}=\bar x+\bar v\), 즉 <b>매 프레임(N=1) pose-only로 검색해 블렌딩 없이 스냅하는 MM</b>이 됩니다.</li>
+      <li>MM 관점에서 drift correction은 "목표 DB 궤적이 매 프레임 바뀌는, 지수감쇠 inertialization"과 같은 역할입니다.</li>
+    </ul>
+  </div>
+  <p class="small">foot contact는 이웃 투표 \(l(m)=\sum_i w_i\,l(m_i)\ge0.5\)로 정하고, IK로 발을 고정합니다(contact가 끝나면 0.2초에 걸쳐 IK를 풀어줌).</p>
+</section>
+
+<!-- ============================ MF CONTROL ============================ -->
+<section id="mf-control">
+  <h2><span class="num">3</span>Motion Fields: 제어 (MDP + fitted value iteration)</h2>
+  <p class="lede">MF 논문의 본론이고, MM과 가장 크게 다른 부분입니다(논문 §4).</p>
+
+  <h3 id="mf-mdp">3.1 MDP 정의</h3>
+  <ul>
+    <li><b>상태</b> \(s=(m,\theta_T)\). direction task는 \(\theta_T=\theta_c\)(원하는 방향과 현재 facing의 각도 차), line following은 \(\theta_T=(\theta_c,d_L)\)(직선까지 거리 추가).</li>
+    <li><b>액션 (eq.8)</b>: 연속 simplex로는 VI를 돌릴 수 없어서 k개로 샘플링합니다.
+      $$a^{(j)}=\frac{(w_1,\dots,w_{j-1},\,1,\,w_{j+1},\dots,w_k)}{2-w_j},\qquad a^{(j)}_j=\frac{1}{2-w_j}\ \ge\ \tfrac12,\qquad j=1,\dots,k$$
+      분모 \(2-w_j\)는 \(\sum_{i\ne j}w_i+1=(1-w_j)+1\)에서 나옵니다. 이웃 \(j\)를 50% 이상으로 밀어주고 나머지는 passive 비율을 유지합니다. passive action에서 크게 벗어나지 않으므로 jerk가 생기지 않습니다.</li>
+    <li><b>전이</b>: \(\mathcal I_s(s,a)=(\mathcal I(m,a),\theta'_T)\). direction이면 \(\theta'_c=\theta_c-\Delta\psi\)(이번 프레임 root yaw 회전량)이고, 결정적입니다.</li>
+    <li><b>보상</b>
+      $$R_{\text{dir}}(m,\theta_c,a)=-|\theta_c|,\qquad R_{\text{line}}(m,\theta_c,d_L,a)=-|\theta_c|-0.05\,|d_L|$$
+      보상에는 "자연스러움" 항이 없습니다. 자연스러움은 이웃의 볼록결합만 허용한다는 <b>hard constraint</b>가 보장합니다.</li>
+    <li>사용자의 목표 변경은 dynamics에 모델링되지 않습니다. 입력이 바뀌면 \(\theta_c\)가 점프할 뿐이고, \(V\)가 모든 \(\theta_c\)에 대해 이미 있으므로 다음 프레임의 argmax가 즉시 바뀝니다.</li>
+  </ul>
+
+  <h3 id="mf-bellman">3.2 Greedy, lookahead, Bellman</h3>
+  $$\pi_G(s)=\operatorname*{arg\,max}_{a\in\mathcal A(s)}R(s,a)\qquad(\text{eq.9, 1/30초만 봄})$$
+  $$V(s)=\max_{a_0,a_1,\dots}\sum_{t\ge0}\gamma^t R(s_t,a_t),\qquad V(s)=\max_{a\in\mathcal A(s)}\Big[R(s,a)+\gamma\,V\big(\mathcal I_s(s,a)\big)\Big]$$
+  $$\pi_L(s)=\operatorname*{arg\,max}_{a\in\mathcal A(s)}\Big[R(s,a)+\gamma\,V\big(\mathcal I_s(s,a)\big)\Big]\qquad(\text{eq.12})$$
+  <ul>
+    <li>한 프레임 동안 heading은 거의 바뀌지 않으므로 greedy에서는 모든 action의 \(R\)이 비슷합니다. 논문도 "greedy graph보다 MF가 더 나쁘다"고 말합니다.</li>
+    <li>\(\gamma=0.99\)이므로 유효 horizon은 \(1/(1-\gamma)=100\)프레임, 약 3.3초입니다.</li>
+    <li>전이가 결정적이라 기댓값은 없습니다.</li>
+  </ul>
+  <div class="box warn">논문 eq.11의 \(\sum\gamma R\)은 \(\sum\gamma^tR\)이 맞고, eq.12·13에는 \(V\) 앞의 \(\gamma\)가 빠져 있습니다. \(R\le0\)이고 \(\gamma=0.99\)를 쓰므로 \(\gamma\)가 없으면 합이 발산합니다.</div>
+
+  <h3 id="mf-vfi">3.3 V의 표현과 fitted value iteration</h3>
+  <p>샘플은 \(\{\text{DB 프레임 } m_i\}\times\{\theta_T\text{ grid}\}\)입니다. 임의의 상태에서는 motion 쪽은 similarity weight로, task 쪽은 multilinear로 보간합니다.</p>
+  $$V(m,\theta)=\sum_{i\in\mathcal N(m)}w_i(m)\sum_j\lambda_j(\theta)\,\hat V(m_i,\theta_j)$$
+  $$\hat V_0\equiv0,\qquad \hat V_{n+1}(m_i,\theta_j)=\max_{a\in\mathcal A(m_i)}\Big[R\big((m_i,\theta_j),a\big)+\gamma\,V_n\big(\mathcal I_s((m_i,\theta_j),a)\big)\Big]$$
+  <ul>
+    <li><b>크기 검산</b>: 142초 × 30Hz ≈ 4,260프레임 × 18 × 4B ≈ 307KB입니다. 논문의 "uncompressed 320KB"와 맞습니다. 즉 V는 DB 프레임마다 붙은 18칸짜리 작은 테이블 \(V_{m_i}(\theta)\)입니다.</li>
+  </ul>
+  <div class="box">
+    <div class="label">수렴성과 유한 MDP 해석 <span class="mine">해석 · 논문에 명시 없음</span></div>
+    보간 가중치 \(w_i\lambda_j\)는 모두 0 이상이고 합이 1인 <b>averager</b>(Gordon 1995)입니다. 그래서 보간 연산자는 sup-norm non-expansion이고, fitted Bellman 연산자 \(T\)는 γ-contraction이 됩니다.
+    $$\lVert T\hat V-T\hat U\rVert_\infty\le\gamma\,\lVert\hat V-\hat U\rVert_\infty$$
+    또 \(V_n(\mathcal I_s(s_i,a))=\sum_l P(l\mid i,a)\,\hat V_n(s_l)\)로 쓰면, 문제는 <b>샘플 점들 위의 유한 MDP</b>(전이확률 = 보간 가중치)와 정확히 같습니다. \((i,a)\)마다 다음 상태의 이웃·가중치를 캐시하면 VI가 sparse 연산이 되는데, 논문의 "캐시하면 2분, 아니면 3시간"이 이 뜻입니다. 규모는 direction ≈ 4,260×18 ≈ 7.7만 상태, line ≈ 4,260×234 ≈ 100만 상태이고, 각 상태에 action 15개입니다.
+  </div>
+
+  <h4>Temporal compression (eq.14)</h4>
+  $$V_{m_i}(\theta)=\frac{N-i}{N}\,V_{m_0}(\theta)+\frac{i}{N}\,V_{m_N}(\theta)$$
+  <p>N프레임마다 anchor에만 V를 저장하고, 그 사이는 clip 시간축으로 선형보간합니다.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Direction task</th><th>V 메모리</th><th>반응시간 min / avg / max (s)</th></tr>
+    <tr><td class="rowhead">Graph-based</td><td>14KB</td><td>0.31 / 0.94 / 2.36</td></tr>
+    <tr><td class="rowhead">Motion Field</td><td>320KB</td><td>0.21 / 0.40 / 1.01</td></tr>
+    <tr><td class="rowhead">MF ×10</td><td>35KB</td><td>0.21 / 0.49 / 1.23</td></tr>
+    <tr><td class="rowhead">MF ×20</td><td>19KB</td><td>0.25 / 0.66 / 1.19</td></tr>
+    <tr><td class="rowhead">MF ×30</td><td>13KB</td><td>0.38 / 0.78 / 1.93</td></tr>
+  </table></div>
+
+  <h3 id="mf-runtime">3.4 런타임 루프와 섭동</h3>
+  <div class="box">
+    <div class="label">매 프레임 (30Hz)</div>
+    <ol>
+      <li>\(\mathcal N(m),\,w\leftarrow\operatorname{kNN}(m)\). ANN 1회.</li>
+      <li>각 \(j=1..k\)에 대해 \(Q_j=R(s,a^{(j)})+\gamma\,V(\mathcal I_s(s,a^{(j)}))\). \(V\)를 보간하려면 다음 상태마다 ANN이 1회씩 필요하므로 총 \(k+1=16\)회입니다.</li>
+      <li>\(s\leftarrow\mathcal I_s(s,a^{(\arg\max_j Q_j)})\), foot contact 투표 → IK.</li>
+    </ol>
+    <p class="small">최적화하지 않은 구현으로 약 200fps였다고 합니다.</p>
+  </div>
+  <h4>Perturbation (eq.15)</h4>
+  $$\mathcal I_D(x,v,a)=\frac{i}{k}\,\mathcal I(x,v,a)+\frac{k-i}{k}\,D(x,0,i),\qquad i=1..k,\ k=20\ (2/3\text{초})$$
+  <p>\(D(x,0,i)\)는 포즈 \(x\), 속도 0, 중력 off, 접지한 발은 ball joint로 고정한 상태에서 i스텝 물리 시뮬레이션(ODE)한 결과입니다. 힘이 없으면 \(x\)는 그대로입니다. 상태가 연속 \((x,v)\)이므로, 밀려난 상태에서 그대로 MF와 V를 계속 돌리면 회복됩니다. 별도의 recovery clip이나 target이 필요 없습니다.</p>
+</section>
+
+<!-- ============================ MM / LMM ============================ -->
+<section id="mm">
+  <h2><span class="num">4</span>Motion Matching · Learned Motion Matching</h2>
+  <p class="lede">비교를 위해 같은 표기로 다시 씁니다(LMM 논문 §3–4).</p>
+
+  <h3>4.1 Basic Motion Matching</h3>
+  $$\mathbf x=\{t_t,\,t_d,\,f_t,\,\dot f_t,\,\dot h_t\}\in\mathbb R^{27}\qquad\big(t_t,t_d\in\mathbb R^6:\ +20/40/60\text{프레임 궤적 위치·방향},\ f_t,\dot f_t\in\mathbb R^6,\ \dot h_t\in\mathbb R^3\big)$$
+  $$k^*=\operatorname*{arg\,min}_k\ \lVert\hat{\mathbf x}-\mathbf x_k\rVert^2\qquad(\text{N}\approx10\text{프레임마다, 또는 입력이 크게 바뀔 때})$$
+  <p>\(k^*\ne i\)이면 \(i\leftarrow k^*\)로 점프하고 inertialization을 겁니다. 매 프레임 \(i\leftarrow i+1\), 포즈는 \(Y[i]\)입니다. query의 포즈 feature는 화면 포즈가 아니라 <b>\(X[i]\)에서 가져옵니다</b>(LMM §3). 즉 MM의 실제 상태는 인덱스 \(i\)이고, inertialization offset은 상태로 피드백되지 않는 후처리입니다.</p>
+  <p>feature를 pose 부분 \(\phi\)(발·hip, \(\mathbb R^{15}\))와 궤적 부분 \(\tau\)(\(\mathbb R^{12}\))로 나누면:</p>
+  $$\lVert\hat{\mathbf x}-\mathbf x_k\rVert_W^2=\underbrace{\lVert\phi(i)-\phi(k)\rVert_W^2}_{\text{전이 비용}}+\underbrace{\lVert\hat\tau-\tau(k)\rVert_W^2}_{\text{목표 비용}},\qquad \hat\tau=\text{spring-damper(joystick)}$$
+
+  <h3>4.2 LMM: 세 단계를 네트워크로</h3>
+  <p>LMM은 MM을 Projection(검색), Stepping(\(i+1\)), Decompression(\(Y[i]\) 조회)의 세 단계로 나누고, 각각을 네트워크로 대체해 \(X,Y\)를 메모리에서 없앱니다. RL은 없습니다.</p>
+  <div class="box lmm">
+    <div class="label">Decompressor D (+ Compressor C)</div>
+    $$z=C\big([\,y;\ \mathrm{FK}(y)\,]\big),\qquad \tilde y=D\big([\,\mathbf x;\ z\,]\big),\qquad z\in\mathbb R^{32}$$
+    $$\mathcal L_D=w_{loc}\lVert Y\ominus\tilde Y\rVert_1+w_{chr}\lVert Q\ominus\tilde Q\rVert_1+w_{lvel}\Big\lVert\tfrac{Y_0\ominus Y_1}{\delta t}-\tfrac{\tilde Y_0\ominus\tilde Y_1}{\delta t}\Big\rVert_1+w_{cvel}\Big\lVert\tfrac{Q_0\ominus Q_1}{\delta t}-\tfrac{\tilde Q_0\ominus\tilde Q_1}{\delta t}\Big\rVert_1+w_{lreg}\lVert Z\rVert_2^2+w_{sreg}\lVert Z\rVert_1+w_{vreg}\Big\lVert\tfrac{Z_0-Z_1}{\delta t}\Big\rVert_1$$
+    <p class="small">\(Q=\mathrm{FK}(Y)\)는 character-space 관절 위치입니다. 단순 MSE를 쓰면 jitter가 생겨서 FK 손실과 velocity 손실을 씁니다.</p>
+  </div>
+  <div class="box lmm">
+    <div class="label">Stepper S</div>
+    $$(\tilde{\mathbf x}_i,\tilde z_i)=(\tilde{\mathbf x}_{i-1},\tilde z_{i-1})+S(\tilde{\mathbf x}_{i-1},\tilde z_{i-1}),\quad i=1..s,\ s=2N$$
+    $$\mathcal L_S=w\lVert X-\tilde X\rVert_1+w\lVert Z-\tilde Z\rVert_1+w\Big\lVert\tfrac{\Delta X}{\delta t}-\tfrac{\Delta\tilde X}{\delta t}\Big\rVert_1+w\Big\lVert\tfrac{\Delta Z}{\delta t}-\tfrac{\Delta\tilde Z}{\delta t}\Big\rVert_1$$
+  </div>
+  <div class="box lmm">
+    <div class="label">Projector P</div>
+    $$\hat{\mathbf x}=\mathbf x+n_\sigma n,\ \ n_\sigma\sim U(0,1),\ n\sim\mathcal N(0,I),\quad k^*=\mathrm{Nearest}(\hat{\mathbf x},X),\quad(\tilde{\mathbf x},\tilde z)=P(\hat{\mathbf x})$$
+    $$\mathcal L_P=w\lVert\mathbf x_{k^*}-\tilde{\mathbf x}\rVert_1+w\lVert z_{k^*}-\tilde z\rVert_1+w_{dist}\Big|\,\lVert\hat{\mathbf x}-\mathbf x_{k^*}\rVert_2^2-\lVert\hat{\mathbf x}-\tilde{\mathbf x}\rVert_2^2\,\Big|$$
+  </div>
+  <p><b>런타임</b>: N프레임마다 \((\mathbf x,z)\leftarrow P(\hat{\mathbf x})\), 매 프레임 \((\mathbf x,z)\leftarrow(\mathbf x,z)+S(\mathbf x,z)\), 포즈는 \(y=D(\mathbf x,z)\)입니다. Locomotion 시나리오 기준으로 메모리는 MM 52.1MB에서 LMM 5.3MB로 줄고, 학습에는 CPU로 약 14.7시간이 걸립니다.</p>
+</section>
+
+<!-- ============================ DIFF ============================ -->
+<section id="diff">
+  <h2><span class="num">5</span>수식 차이</h2>
+  <p class="lede">세 방법을 같은 틀(상태, 데이터의 역할, 다음 상태, 정책)에 놓고 비교합니다.</p>
+
+  <div class="figure">
+    <div class="panels">
+      <svg viewBox="0 0 360 230" role="img" aria-label="Motion Matching: N프레임마다 DB 전체에서 다른 클립으로 점프">
+        <text x="10" y="20" class="svg-title-mm">Motion Matching</text>
+        <text x="10" y="37" class="svg-muted">상태 = 클립 위 인덱스 i</text>
+        <g stroke="var(--line)" stroke-width="2">
+          <line x1="20" y1="80" x2="340" y2="80"/>
+          <line x1="20" y1="135" x2="340" y2="135"/>
+          <line x1="20" y1="190" x2="340" y2="190"/>
+        </g>
+        <g fill="var(--faint)">
+          <circle cx="40" cy="80" r="2.5"/><circle cx="80" cy="80" r="2.5"/><circle cx="120" cy="80" r="2.5"/><circle cx="160" cy="80" r="2.5"/><circle cx="200" cy="80" r="2.5"/><circle cx="240" cy="80" r="2.5"/><circle cx="280" cy="80" r="2.5"/><circle cx="320" cy="80" r="2.5"/>
+          <circle cx="40" cy="135" r="2.5"/><circle cx="80" cy="135" r="2.5"/><circle cx="120" cy="135" r="2.5"/><circle cx="160" cy="135" r="2.5"/><circle cx="200" cy="135" r="2.5"/><circle cx="240" cy="135" r="2.5"/><circle cx="280" cy="135" r="2.5"/><circle cx="320" cy="135" r="2.5"/>
+          <circle cx="40" cy="190" r="2.5"/><circle cx="80" cy="190" r="2.5"/><circle cx="120" cy="190" r="2.5"/><circle cx="160" cy="190" r="2.5"/><circle cx="200" cy="190" r="2.5"/><circle cx="240" cy="190" r="2.5"/><circle cx="280" cy="190" r="2.5"/><circle cx="320" cy="190" r="2.5"/>
+        </g>
+        <path d="M40 80 L160 80" stroke="var(--mm)" stroke-width="3" fill="none"/>
+        <circle cx="160" cy="80" r="6" fill="var(--mm)"/>
+        <path d="M160 80 C 175 120, 205 160, 236 186" stroke="var(--mm)" stroke-width="2" stroke-dasharray="5 4" fill="none" marker-end="url(#arrMM)"/>
+        <path d="M240 190 L320 190" stroke="var(--mm)" stroke-width="3" fill="none"/>
+        <circle cx="240" cy="190" r="6" fill="none" stroke="var(--mm)" stroke-width="2"/>
+        <text x="214" y="104" class="svg-text">k* = argmin ‖x̂ − x_k‖²</text>
+        <text x="214" y="120" class="svg-muted">DB 전체 · N프레임마다</text>
+        <text x="250" y="212" class="svg-muted">재생 + inertialization</text>
+        <text x="22" y="72" class="svg-muted">clip A</text><text x="22" y="127" class="svg-muted">clip B</text><text x="22" y="182" class="svg-muted">clip C</text>
+        <defs><marker id="arrMM" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--mm)"/></marker></defs>
+      </svg>
+      <svg viewBox="0 0 360 230" role="img" aria-label="Motion Fields: 매 프레임 이웃 k개의 볼록결합 중 R+γV가 최대인 다음 상태로 흐름">
+        <text x="10" y="20" class="svg-title-mf">Motion Fields</text>
+        <text x="10" y="37" class="svg-muted">상태 = 연속 점 m = (x, v)</text>
+        <circle cx="175" cy="130" r="72" fill="none" stroke="var(--line)" stroke-dasharray="3 4"/>
+        <text x="232" y="68" class="svg-muted">N(m), k=15</text>
+        <g stroke="var(--faint)" stroke-width="1.5" fill="var(--faint)">
+          <circle cx="130" cy="95" r="3"/><line x1="130" y1="95" x2="148" y2="88"/>
+          <circle cx="210" cy="90" r="3"/><line x1="210" y1="90" x2="228" y2="80"/>
+          <circle cx="120" cy="150" r="3"/><line x1="120" y1="150" x2="138" y2="146"/>
+          <circle cx="225" cy="150" r="3"/><line x1="225" y1="150" x2="240" y2="162"/>
+          <circle cx="170" cy="185" r="3"/><line x1="170" y1="185" x2="188" y2="182"/>
+          <circle cx="150" cy="120" r="3"/><line x1="150" y1="120" x2="168" y2="113"/>
+          <circle cx="200" cy="125" r="3"/><line x1="200" y1="125" x2="216" y2="118"/>
+          <circle cx="60" cy="60" r="3"/><line x1="60" y1="60" x2="78" y2="56"/>
+          <circle cx="300" cy="200" r="3"/><line x1="300" y1="200" x2="318" y2="196"/>
+          <circle cx="310" cy="70" r="3"/><line x1="310" y1="70" x2="326" y2="60"/>
+          <circle cx="50" cy="190" r="3"/><line x1="50" y1="190" x2="68" y2="188"/>
+        </g>
+        <g stroke="var(--mf)" stroke-width="1.5" stroke-dasharray="4 3" fill="none">
+          <line x1="175" y1="130" x2="178" y2="88"/>
+          <line x1="175" y1="130" x2="226" y2="134"/>
+          <line x1="175" y1="130" x2="206" y2="168"/>
+        </g>
+        <g fill="none" stroke="var(--mf)" stroke-width="1.5">
+          <circle cx="178" cy="86" r="4.5"/><circle cx="228" cy="134" r="4.5"/><circle cx="207" cy="170" r="4.5"/><circle cx="216" cy="98" r="4.5"/>
+        </g>
+        <line x1="175" y1="130" x2="210" y2="103" stroke="var(--mf)" stroke-width="3" marker-end="url(#arrMF)"/>
+        <circle cx="175" cy="130" r="6" fill="var(--mf)"/>
+        <text x="224" y="94" class="svg-muted">argmax</text>
+        <text x="40" y="222" class="svg-text">a* = argmax R + γ V(I(m, a)) · 매 프레임, 국소</text>
+        <defs><marker id="arrMF" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--mf)"/></marker></defs>
+      </svg>
+    </div>
+    <div class="cap">왼쪽: MM은 이산 인덱스 위에서 재생하다가 N프레임마다 DB 전체에서 다른 클립으로 점프합니다. 오른쪽: MF는 매 프레임, 이웃 15개(회색 점과 velocity 화살표)의 볼록결합으로 만든 후보 다음 상태들(점선) 중 \(R+\gamma V\)가 최대인 곳으로 조금씩 흐릅니다.</div>
+  </div>
+
+  <h3 id="diff-table">5.1 한눈에 비교</h3>
+  <div class="table-wrap"><table>
+    <tr><th></th><th class="mm">Motion Matching</th><th class="lmm">Learned MM</th><th class="mf">Motion Fields</th></tr>
+    <tr><td class="rowhead">상태</td><td>\(i\in\{0..n-1\}\)</td><td>\((\mathbf x,z)\in\mathbb R^{27+32}\)</td><td>\(s=(x,v,\theta_T)\), 연속</td></tr>
+    <tr><td class="rowhead">데이터의 역할</td><td>재생할 프레임</td><td>학습 데이터 (런타임 미보관)</td><td>국소 dynamics 샘플 (velocity transfer)</td></tr>
+    <tr><td class="rowhead">유사도</td><td>\(\lVert\hat{\mathbf x}-\mathbf x_k\rVert_W^2\): 포즈 + 미래 궤적</td><td>\(P\)가 흉내</td><td>\(d(m,m')\): 포즈 + 다음 포즈 + root 속도. <b>목표 없음</b></td></tr>
+    <tr><td class="rowhead">다음 상태</td><td>\(i+1\) 또는 \(k^*\)</td><td>\((\mathbf x,z)+S\) 또는 \(P(\hat{\mathbf x})\)</td><td>\(\mathcal I(m,a)\)</td></tr>
+    <tr><td class="rowhead">포즈</td><td>\(Y[i]\)</td><td>\(D(\mathbf x,z)\)</td><td>\(x\oplus v'\) 적분</td></tr>
+    <tr><td class="rowhead">결정</td><td>N프레임마다 · DB 전체</td><td>같음</td><td>매 프레임 · kNN 15개 볼록결합</td></tr>
+    <tr><td class="rowhead">목표가 들어가는 곳</td><td>query feature \(\hat\tau\)</td><td>같음</td><td>reward \(R\) + value \(V\)</td></tr>
+    <tr><td class="rowhead">장기 계획</td><td>1초 데이터 rollout + receding horizon</td><td>같음</td><td>Bellman, \(\gamma=0.99\) (≈3.3초)</td></tr>
+    <tr><td class="rowhead">드리프트 방지</td><td>불필요 (항상 DB 위)</td><td>\(P\)가 주기적으로 reset</td><td>\(\delta=0.1\) soft pull</td></tr>
+    <tr><td class="rowhead">자연스러움 보장</td><td>pose cost (soft, 가중치 W)</td><td>같음</td><td>action set 제약 (hard)</td></tr>
+    <tr><td class="rowhead">사전계산</td><td>없음</td><td>D·S·P 학습 (CPU 약 15–30h)</td><td>task별 fitted VI (2분~3시간)</td></tr>
+    <tr><td class="rowhead">메모리</td><td>\(X,Y\), DB 크기에 선형</td><td>≈5–10MB</td><td>DB + task당 \(V\) (320KB)</td></tr>
+    <tr><td class="rowhead">새 task 추가</td><td>feature 추가</td><td>feature 추가 후 재학습</td><td>reward·\(\theta_T\) 정의 후 V 재학습 (저차원만)</td></tr>
+  </table></div>
+
+  <h3 id="diff-policy">5.2 정책: 암묵적 Q vs Bellman Q</h3>
+  $$\textbf{MM:}\quad k^*=\operatorname*{arg\,max}_{k\in\{1..n\}}\Big[\,-\lVert\phi(i)-\phi(k)\rVert_W^2\;-\;\lVert\hat\tau-\tau(k)\rVert_W^2\,\Big]$$
+  $$\textbf{MF:}\quad a^*=\operatorname*{arg\,max}_{a\in\operatorname{conv}\mathcal N(m)}\Big[\,R(s,a)\;+\;\gamma\,V\big(\mathcal I_s(s,a)\big)\,\Big]$$
+  <ul>
+    <li><b>MM의 전이비용 ↔ MF의 action set 제약.</b> MM은 soft penalty로 처리하고 가중치 \(W\)로 trade-off합니다. MF는 hard constraint로 처리하고, 보상에는 task만 넣습니다.</li>
+    <li><b>MM의 목표항 ↔ MF의 \(R+\gamma V\).</b> <span class="mine">해석</span> \(\tau(k)\)는 "k로 점프한 뒤 개입 없이 클립을 1초 재생하면 root가 어디 있는가", 즉 데이터 자체로 만든 rollout입니다. 따라서
+      $$-\lVert\hat\tau-\tau(k)\rVert_W^2=\sum_{h\in\{20,40,60\}}r_h\ \Big|_{\text{jump to }k,\ \text{then play clip}},\qquad r_h=-\lVert\hat\tau_h-\tau_h(k)\rVert_W^2$$
+      rollout policy는 클립 재생, horizon은 1초, terminal value는 0인 finite-horizon return을 데이터로 미리 계산해 둔 값입니다. N프레임마다 다시 검색하므로 receding-horizon(MPC) 구조입니다.</li>
+    <li>"MM = MF의 greedy approximation"의 정확한 의미는 이렇습니다. bootstrapped \(V\)를 버리고 1초짜리 데이터 rollout을 feature로 넣은 것입니다. 그래서 MF의 \(\pi_G\)(1/30초 greedy)처럼 근시안적이지는 않습니다.</li>
+    <li><b>계획이 어디서 일어나는가.</b> MM에서 \(\hat\tau\)는 gameplay 코드의 spring-damper가 만듭니다. task 공간의 계획(어떤 경로로 갈지)은 사람이 설계한 궤적 생성기가 하고, NN 검색은 그 궤적을 따라가는 tracker입니다. MF는 그 계획 자체를 reward로부터 RL로 찾습니다. 예를 들어 line following에서 어느 각도로 꺾어 선에 합류할지를 \(V\)가 정합니다.</li>
+  </ul>
+  <div class="box key">
+    <div class="label">왜 MF에는 RL이 필수인가</div>
+    MF의 action 하나는 다음 프레임의 velocity를 조금 바꿀 뿐입니다(이웃 15개의 볼록결합, \(a_j\ge\tfrac12\)). 회전 한 번을 하려면 수십 프레임 동안 일관된 선택이 이어져야 하므로 long-horizon credit assignment가 필요합니다. MM은 전역 점프라서 "회전이 담긴 클립"으로 한 번에 넘어갈 수 있고, 그 클립의 미래가 회전을 알아서 수행합니다.
+  </div>
+
+  <h3 id="diff-bridge">5.3 두 방법을 잇는 식</h3>
+  <div class="table-wrap"><table>
+    <tr><th>MF에서 이 조건을 걸면</th><th>결과</th></tr>
+    <tr><td>\(m=m_j\) (DB 위), \(a=e_j\), \(\delta=0\)</td><td>\(\mathcal I(m_j,e_j)=m_{j+1}\): MM의 stepping (재생)</td></tr>
+    <tr><td>\(\delta=1\)</td><td>\(x_{t+1}=\bar x\oplus\bar v\): N=1, pose-only 검색, 블렌딩 없는 MM</td></tr>
+    <tr><td>\(0\lt\delta\lt1\)</td><td>오프셋이 \((1-\delta)^t\)로 감쇠: 지수감쇠 inertialization과 같은 역할</td></tr>
+    <tr><td>\(\gamma=0\), \(R\)에 1초 궤적 매칭 포함, 전역 action</td><td>MM의 정책</td></tr>
+    <tr><td>\(a=w(m)\) (passive)</td><td>단일 vector field: LMM Stepper와 같은 위치 (§6)</td></tr>
+  </table></div>
+
+  <h3 id="diff-scale">5.4 MM이 RL을 버린 이유: 규모</h3>
+  <ul>
+    <li>MF의 \(V\)는 \(|\text{DB}|\times|\theta\ \text{grid}|\) 크기이고 task마다 새로 학습해야 합니다. 실험 규모는 4,260프레임에 \(\theta_T\) 1~2차원이었습니다.</li>
+    <li>MM의 목표 \(\hat\tau\)는 \(\mathbb R^{12}\)입니다. 축마다 10칸 grid만 잡아도 \(10^{12}\)칸입니다. LMM의 locomotion DB는 89,480프레임(60Hz)입니다.</li>
+    <li>MM의 해법은 goal을 \(V\)의 인자로 두지 않고 feature에 넣는 것이었습니다. 그러면 argmax가 NN 검색(KD-tree/BVH)이 되고, 학습 없이 임의 궤적을 런타임에 줄 수 있습니다. 대가는 horizon 1초를 넘는 전략적 행동을 할 수 없고, 궤적 생성기 설계에 의존한다는 점입니다.</li>
+    <li>반대로 MF는 action을 kNN 15개로 국소화해서 VI를 tractable하게 만들었습니다. MM의 전역 action(n개)으로 \(Q(i,k)\)를 학습하려면 \(n\times n\) 크기가 됩니다.</li>
+  </ul>
+  <div class="box key"><b>한 줄 요약</b>: MM은 <b>전역 action + 거리 기반 점수</b>로 argmax를 NN 검색 문제로 만들었고, MF는 <b>국소 action + 학습된 V</b>로 argmax를 15개 비교 문제로 만들었습니다.</div>
+</section>
+
+<!-- ============================ LMM MAP ============================ -->
+<section id="lmm-map">
+  <h2><span class="num">6</span>LMM ↔ Motion Fields 대응</h2>
+  <p class="lede">LMM은 RL 없이 MM을 지도학습으로 흉내 냅니다. 그래도 구성요소가 MF와 묘하게 겹칩니다. <span class="mine">해석</span></p>
+  <div class="table-wrap"><table>
+    <tr><th class="lmm">LMM</th><th class="mf">Motion Fields</th><th>같은 점 / 다른 점</th></tr>
+    <tr><td class="rowhead">Stepper \(S\)</td><td>passive flow \(\mathcal I(m,w(m))\)</td><td>둘 다 "delta를 더하는 Euler 적분", 즉 vector field입니다. Stepper는 single-valued라 제어할 수 없고 제어는 Projector 점프로만 합니다. MF는 multi-valued(action set)라 매 프레임 조종할 수 있습니다. 공간도 다릅니다: (feature, latent) MLP vs (pose, velocity) kNN regression.</td></tr>
+    <tr><td class="rowhead">Projector \(P\)</td><td>drift correction (\(\delta\))</td><td>둘 다 상태를 데이터 manifold로 되돌립니다. LMM §7.1도 Projector가 recurrence의 drift와 die-out을 막는 reset 역할이라고 설명합니다. MF는 매 프레임, pose만 보고, \(\delta=0.1\)로 부드럽게 당깁니다. LMM은 N프레임마다, 목표를 포함한 query로 최근접에 투영합니다.</td></tr>
+    <tr><td class="rowhead">Decompressor \(D\)</td><td>(없음)</td><td>MF는 raw pose/velocity를 저장합니다. LMM은 \((\mathbf x,z)\to y\) 디코딩으로 \(Y\)를 없앱니다.</td></tr>
+    <tr><td class="rowhead">일반화 철학</td><td>정반대</td><td>LMM은 "actively encourage our system <i>not</i> to generalize"(§7.2)입니다. MF는 이웃 보간으로 데이터에 없는 동작을 의도적으로 만듭니다("similar, but rarely identical").</td></tr>
+  </table></div>
+</section>
+
+<!-- ============================ RELATED ============================ -->
+<section id="related">
+  <h2><span class="num">7</span>관련 최근 논문</h2>
+  <p class="lede">OpenAlex 기준으로 MF를 인용한 논문은 148편입니다(TOG 두 DOI와 2014 CACM판 합산, 2026-11-26 조회). 인용 수는 모두 OpenAlex 값이라 Google Scholar보다 낮게 나옵니다.</p>
+  <p class="small">MF를 인용한 논문 중 인용 수가 가장 많은 것은 DeepMimic(1,850), AMP(926), Holden 2016(830), PFNN(703) 등입니다. 이들은 related work 수준의 인용이라 아래에서 뺐습니다. 아래는 MF와 <b>내용이 실제로 이어지는</b> 논문과, 사용자가 언급한 "neural / self-supervised motion field" 계열입니다.</p>
+
+  <h3 id="rel-mention">7.0 원본 Motion Fields 언급 여부 (전문 확인)</h3>
+  <p>각 논문 PDF의 본문과 참고문헌 전체에서 Lee et al. 2010을 직접 찾았습니다. 검색어는 저자명 "Wampler", 제목 "Motion Fields for Interactive Character …", 본문 인용 "Lee et al. [2010]"/번호 인용입니다. "횟수"는 참고문헌을 뺀 본문 인용 횟수입니다.</p>
+  <div class="table-wrap"><table>
+    <tr><th>논문</th><th>원본 MF 언급</th><th>본문 인용</th><th>어디서 · 어떻게</th></tr>
+    <tr><td class="rowhead">Levine et al. 2012</td><td class="ok">✔ 언급</td><td>4회</td><td>관련연구, §5 제어 수식("we follow [Lee et al. 2010]"), 실험에서 MF와 직접 성능 비교</td></tr>
+    <tr><td class="rowhead">MVAE 2020</td><td class="ok">✔ 언급</td><td>3회</td><td>관련연구(MF의 이웃 = 분포의 비공식 근사), 품질–일반화 논의, 정규화가 MF의 β와 유사하다는 설명</td></tr>
+    <tr><td class="rowhead">LMM 2020</td><td class="ok">✔ 언급</td><td>2회</td><td>§2.1 (RL로 이웃 보간), §2.2 (MM = MF의 greedy approximation)</td></tr>
+    <tr><td class="rowhead">MotionBricks 2026</td><td class="ok">✔ 언급</td><td>2회</td><td>관련연구: MF가 프레임 단위 전환을 가능하게 했고 MM에 영감을 줬다고 서술</td></tr>
+    <tr><td class="rowhead">NeMF 2022</td><td class="ok">✔ 언급</td><td>1회</td><td>§2.2: <b>"One of our inspirations, Motion Fields"</b>. OpenAlex 인용 그래프에는 누락돼 있음</td></tr>
+    <tr><td class="rowhead">CAMDM 2024</td><td class="ok">✔ 언급</td><td>1회</td><td>서론 배경 인용 한 줄</td></tr>
+    <tr><td class="rowhead">Control Operators 2025</td><td class="ok">✔ 언급</td><td>1회</td><td>관련연구: 학습 데이터 크기에 비해 계산량이 큰 kernel 기반 방법의 예</td></tr>
+    <tr><td class="rowhead">A-MDM 2024</td><td class="nok">✘ 없음</td><td>0</td><td>본문·참고문헌 모두 없음</td></tr>
+    <tr><td class="rowhead">SMF 2025</td><td class="nok">✘ 없음</td><td>0</td><td>Lee 2010 없음. "motion field"는 NeMF를 가리킬 때만 씀</td></tr>
+    <tr><td class="rowhead">NRMF 2025</td><td class="nok">✘ 없음</td><td>0</td><td>Lee 2010 없음. NeMF는 [22]로 여러 번 인용하고 비교 대상으로 씀</td></tr>
+    <tr><td class="rowhead">Neural Motion Fields (grasp) 2022</td><td class="nok">✘ 없음</td><td>0</td><td>본문·참고문헌 모두 없음</td></tr>
+  </table></div>
+
+  <h3 id="rel-lineage">7.1 계보: 개념적 후손</h3>
+  <p class="small">공통 구조는 "상태마다 가능한 다음 동작의 <b>집합(분포)</b>이 있고, 그중 하나를 고르는 <b>제어</b>가 따로 있다"입니다. MF는 이 집합을 kNN 볼록결합으로, 이후 논문들은 latent·확률분포로 표현합니다.</p>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">Continuous Character Control with Low-Dimensional Embeddings</div><div class="rel">관련도 <span class="dots">●●●●●</span></div></div>
+    <div class="meta">Levine, Wang, Haraux, Popović, Koltun · ACM TOG 31(4), SIGGRAPH 2012 · 인용 206 <span class="tag yes">MF 언급 ✔</span></div>
+    <div class="mention yes"><div class="mh">원본 MF 언급 ✔ · 본문 4회 + 참고문헌 <span class="where">(관련연구, §5 제어, 실험 Fig. 6)</span></div>
+      <div class="q">"Lee et al. [2010] proposed a kinematic continuous control scheme that operates directly on full body poses. However, such a method requires enough data to adequately fill out the high dimensional space of poses."</div>
+      <div class="q">"For a state (x, ẋ, θ), we follow [Lee et al. 2010] and define the kernel as the product of a kernel over (x, ẋ) and task parameters θ."</div>
+      <div class="q">"Since motion fields do not use a probabilistic model to generalize the user-provided examples, they require substantially more data to produce compelling controllers."</div>
+    </div>
+    <p><b>직계 후속</b>입니다(같은 Popović 그룹). MF의 MDP를 GPLVM(+ connectivity prior) 잠재공간으로 옮겼습니다. 상태는 \((x,\dot x,\theta)\)(\(x\)는 잠재좌표), action은 <b>잠재공간 속도</b>로, GP dynamics 평균 주변의 ring 위에서 샘플링합니다. V는 MF와 같은 방식의 nonparametric 보간입니다. 논문에 "we follow [Lee et al. 2010] and define the kernel as the product of a kernel over \((x,\dot x)\) and task parameters θ … inverse squared distance"라고 직접 적혀 있습니다.</p>
+    <p>MF와의 차이: 고차원 포즈 공간 대신 저차원 잠재공간에서 RL을 하므로 데이터가 훨씬 적게 듭니다. 저자들 실험에서 MF는 21.3초 데이터로 이 방법의 4.5초 결과와 비슷한 걷기를 만들었고, 같은 소량 데이터로는 아티팩트가 심했습니다.</p>
+    <div class="links"><a href="https://graphics.stanford.edu/projects/ccclde/ccclde.pdf" target="_blank">PDF</a><a href="https://doi.org/10.1145/2185520.2185524" target="_blank">DOI</a></div>
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">Character Controllers Using Motion VAEs (MVAE)</div><div class="rel">관련도 <span class="dots">●●●●<span class="off">●</span></span></div></div>
+    <div class="meta">Ling, Zinno, Cheng, van de Panne · ACM TOG 39(4), SIGGRAPH 2020 · 인용 351 <span class="tag yes">MF 언급 ✔</span></div>
+    <div class="mention yes"><div class="mh">원본 MF 언급 ✔ · 본문 3회 + 참고문헌 <span class="where">(관련연구, 품질–일반화 논의, 구현 세부)</span></div>
+      <div class="q">"…or using a distance metric in the original state-space [Lee et al. 2010]. In both cases, discrete action spaces are defined implicitly using states within a similarity neighborhood as an informal method of approximating a distribution."</div>
+      <div class="q">"In a non-parametric setting, e.g., [Clavet 2016; Kovar et al. 2002; Lee et al. 2010], this can be adjusted by tuning the number of nearest-neighbors…"</div>
+      <div class="q">"This is analogous to the pose similarity metrics used in [Lee et al. 2010], which uses independent scaling factors for each joint in proportion to the bone length."</div>
+    </div>
+    <p><b>MF의 신경망판</b>이라 볼 수 있습니다. autoregressive conditional VAE \(x_{t+1}=D(x_t,z)\)를 학습하고, <b>latent \(z\)를 action으로</b> 써서 deep RL로 정책 \(\pi(z\mid x_t,g)\)를 학습합니다.</p>
+    $$\text{MF: } m_{t+1}=\mathcal I(m_t,a),\ a\in\Delta^{k-1}\qquad\longleftrightarrow\qquad\text{MVAE: } x_{t+1}=D(x_t,z),\ z\in\mathbb R^{32}$$
+    <p>논문 스스로 MF를 이렇게 규정합니다: "discrete action spaces are defined implicitly using states within a similarity neighborhood as an informal method of approximating a distribution". MF의 "이웃 집합"을 VAE의 조건부 분포로 바꾸고, 표 형태의 VI를 PPO 같은 deep RL로 바꾼 것입니다. 관절별 정규화도 MF의 bone-length 가중치 \(\beta_i\)와 같은 발상("analogous")이라고 적습니다.</p>
+    <div class="links"><a href="https://arxiv.org/pdf/2103.14274" target="_blank">PDF</a><a href="https://doi.org/10.1145/3386569.3392422" target="_blank">DOI</a><a href="https://arxiv.org/abs/2103.14274" target="_blank">arXiv</a></div>
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">Interactive Character Control with Auto-Regressive Motion Diffusion Models (A-MDM)</div><div class="rel">관련도 <span class="dots">●●●<span class="off">●●</span></span></div></div>
+    <div class="meta">Shi, Wang, Jiang, Lin, Dai, Peng · ACM TOG 43(4), SIGGRAPH 2024 · 인용 90 <span class="tag no">MF 언급 없음</span></div>
+    <div class="mention"><div class="mh">원본 MF 언급 ✘ · 본문·참고문헌 모두 없음</div><div class="where">arXiv 2306.00416 전문에서 "Wampler", "Lee et al. 2010", "motion field" 모두 검색되지 않음. MVAE는 인용하므로 MF와는 MVAE를 거쳐 간접적으로 이어집니다.</div></div>
+    <p>MVAE 계보의 diffusion 버전입니다. \(p(x_{t+1}\mid x_t)\)를 MLP 기반 diffusion으로 모델링하고, 제어는 task-oriented sampling, in-painting, 계층적 RL로 합니다. MF 관점에서 보면 "상태마다 가능한 다음 동작의 집합"을 훨씬 표현력 높은 분포로 학습하고, 그 위에서 RL로 고르는 구조입니다. 직접 인용은 없지만 문제 설정은 MF와 같습니다.</p>
+    <div class="links"><a href="https://arxiv.org/pdf/2306.00416" target="_blank">PDF</a><a href="https://doi.org/10.1145/3658140" target="_blank">DOI</a><a href="https://arxiv.org/abs/2306.00416" target="_blank">arXiv</a></div>
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">Learned Motion Matching</div><div class="rel">관련도 <span class="dots">●●●<span class="off">●●</span></span></div></div>
+    <div class="meta">Holden, Kanoun, Perepichka, Popa · ACM TOG 39(4), SIGGRAPH 2020 · 인용 198 <span class="tag yes">MF 언급 ✔</span></div>
+    <div class="mention yes"><div class="mh">원본 MF 언급 ✔ · 본문 2회 + 참고문헌 <span class="where">(§2.1, §2.2)</span></div>
+      <div class="q">"Notably, a graph like structure was extended to the continuous domain by Lee et al. [2010], who employed RL to decide how to best interpolate the ten nearest neighbors, and pull the synthesized animation toward valid configurations which achieved the desired goals."</div>
+      <div class="q">"Motion Matching was first presented by Büttner and Clavet [2015] as a greedy approximation of the Motion Fields algorithm [Lee et al. 2010]."</div>
+    </div>
+    <p>MM 계열입니다(§4, §6). MF를 "RL로 10개 최근접 이웃의 보간을 결정하는 연속 그래프"로 소개하고, MM의 기원을 MF의 greedy approximation으로 적습니다. Stepper는 passive flow, Projector는 drift correction과 대응합니다.</p>
+    <div class="links"><a href="https://theorangeduck.com/media/uploads/other_stuff/Learned_Motion_Matching.pdf" target="_blank">PDF</a><a href="https://doi.org/10.1145/3386569.3392440" target="_blank">DOI</a></div>
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">Taming Diffusion Probabilistic Models for Character Control (CAMDM)</div><div class="rel">관련도 <span class="dots">●●<span class="off">●●●</span></span></div></div>
+    <div class="meta">Chen, Shi, Huang, Tan, Komura, Chen · SIGGRAPH 2024 · 인용 94 <span class="tag yes">MF 언급 ✔</span></div>
+    <div class="mention yes"><div class="mh">원본 MF 언급 ✔ · 본문 1회 + 참고문헌 <span class="where">(서론, 배경 인용)</span></div>
+      <div class="q">"The evolution of this field has been driven by remarkable advancements in data-driven techniques [Lee et al. 2010; Büttner and Clavet 2015]…"</div>
+    </div>
+    <p>과거 모션과 거친 사용자 제어(궤적)를 조건으로 미래 모션의 <b>여러 가능성</b>을 transformer diffusion으로 샘플링합니다. 제어 방식은 MM처럼 "궤적을 조건으로 넣는" 방식이고 RL은 없습니다. MF의 "상태마다 가능한 동작 집합"을 명시적 확률분포로 만든 점은 닮았지만, 선택은 value function이 아니라 conditioning과 샘플링으로 합니다.</p>
+    <div class="links"><a href="https://arxiv.org/pdf/2404.15121" target="_blank">PDF</a><a href="https://doi.org/10.1145/3641519.3657440" target="_blank">DOI</a><a href="https://arxiv.org/abs/2404.15121" target="_blank">arXiv</a></div>
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">Control Operators for Interactive Character Animation</div><div class="rel">관련도 <span class="dots">●●<span class="off">●●●</span></span></div></div>
+    <div class="meta">Gou, van de Panne, Holden · ACM TOG 44(6), SIGGRAPH Asia 2025 · 인용 8 · 최신 <span class="tag yes">MF 언급 ✔</span></div>
+    <div class="mention yes"><div class="mh">원본 MF 언급 ✔ · 본문 1회 + 참고문헌 <span class="where">(관련연구)</span></div>
+      <div class="q">"Early Machine Learning methods in this domain made use of linear or kernel-based methods [Lee et al. 2010; Levine et al. 2012; Treuille et al. 2007; Wang et al. 2008]. Unfortunately, linear models have limited expressiveness and kernel-based models have poor computation complexity with respect to the size of the training data set."</div>
+    </div>
+    <p>Holden의 LMM 다음 작업입니다. 조이스틱, 경로, 환경 같은 제어 입력을 의미 있는 "operator"로 분해해 신경망 구조로 대응시키고, flow-matching 기반 autoregressive 모델과 LMM 변형에 적용합니다. MF는 related work에서 "kernel-based methods have poor computation complexity with respect to the size of the training data set"의 예로 언급됩니다. A-MDM처럼 RL 정책을 두는 대신 "control을 직접 conditioning"하는 쪽을 택한다고 명시하므로, MF의 RL 노선과 정반대의 설계 선택을 보여주는 좋은 대조군입니다.</p>
+    <div class="links"><a href="https://theorangeduck.com/media/uploads/other_stuff/ControlOperators.pdf" target="_blank">PDF</a><a href="https://theorangeduck.com/page/control-operators-interactive-character-animation" target="_blank">저자 페이지</a><a href="https://doi.org/10.1145/3763319" target="_blank">DOI</a></div>
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">MotionBricks: Scalable Real-Time Motions with Modular Latent Generative Model and Smart Primitives</div><div class="rel">관련도 <span class="dots">●<span class="off">●●●●</span></span></div></div>
+    <div class="meta">Wang, Dionne, Ruyter, Minor, Rempe, Zhao 외 · ACM TOG 2026 (SIGGRAPH 2026) · 인용 25 · 최신 <span class="tag yes">MF 언급 ✔</span></div>
+    <div class="mention yes"><div class="mh">원본 MF 언급 ✔ · 본문 2회 + 참고문헌 <span class="where">(관련연구, animation behavior graph 계보)</span></div>
+      <div class="q">"A particularly notable development is presented in Lee et al. [2010], which enables motion transitions at a fine-grained, frame-by-frame level rather than the traditional node-by-node approach. These academic innovations, Lee et al. [2010] in particular, ultimately inspired motion matching [Buttner 2015, 2019; Clavet 2016]."</div>
+    </div>
+    <p>35만 개 클립을 하나의 모듈형 latent 생성 모델로 학습하고, 속도 명령·스타일·키프레임을 "smart primitive"로 다루는 실시간 프레임워크입니다. 관련연구에서 MF를 "MM에 영감을 준 프레임 단위 전환 방법"으로 소개하는데, LMM 논문과 같은 역사 인식입니다. 방법 자체와의 연결은 약하고, MM 규모의 데이터를 생성모델로 다룬다는 흐름의 최신 사례로 넣었습니다.</p>
+    <div class="links"><a href="https://arxiv.org/pdf/2604.24833" target="_blank">PDF</a><a href="https://doi.org/10.1145/3811334" target="_blank">DOI</a><a href="https://arxiv.org/abs/2604.24833" target="_blank">arXiv</a><a href="https://nvlabs.github.io/motionbricks/" target="_blank">프로젝트</a></div>
+  </div>
+
+  <p class="small">그 외 MF를 인용한 최근 MM 계열(OpenAlex 인용 그래프 기준, 본문은 확인하지 않음):<a href="https://doi.org/10.1145/3658209" target="_blank">Categorical Codebook Matching</a> (Starke et al., SIGGRAPH 2024, 인용 49) · <a href="https://doi.org/10.1145/3763334" target="_blank">Environment-aware Motion Matching</a> (Pontón et al., SIGGRAPH Asia 2025) · Neural Motion Graph (Tao et al., SIGGRAPH Asia 2023).</p>
+
+  <h3 id="rel-name">7.2 이름이 같은 "Motion Field" 계열</h3>
+  <p>여기서 "field"는 대부분 NeRF식 <b>좌표 기반 신경장</b>(coordinate network)을 뜻합니다. MF의 field는 <b>상태공간 위에서 정의된 (다가) 흐름</b>이라 의미가 다릅니다. 무엇을 정의역으로 삼는지 보면 바로 구분됩니다.</p>
+  <div class="table-wrap"><table>
+    <tr><th>논문</th><th>field: 정의역 → 값</th><th>원본 MF 언급</th><th>MF와의 관계</th></tr>
+    <tr><td class="rowhead">Motion Fields (2010)</td><td>\((x,v)\mapsto\{\mathcal I(m,a):a\in\mathcal A(m)\}\)</td><td>—</td><td>원본. 상태공간 위의 흐름 + 제어</td></tr>
+    <tr><td class="rowhead">NeMF (2022)</td><td>\(t\mapsto x(t)\), 조건 \(z\)</td><td class="ok">✔ "one of our inspirations"</td><td>이름은 NeRF에서 왔고, MF를 영감 중 하나로 명시. 정의역은 시간</td></tr>
+    <tr><td class="rowhead">SMF (2025)</td><td>(메쉬, 시간) → 공간·시간 gradient → 적분</td><td class="nok">✘ (NeMF만 인용)</td><td>메쉬 변형장. 이름만 같음</td></tr>
+    <tr><td class="rowhead">Neural Motion Fields, grasp (2022)</td><td>\(g\in SE(3)\mapsto V(g)\)</td><td class="nok">✘</td><td>상태공간 value function. 구조만 비슷</td></tr>
+    <tr><td class="rowhead">NRMF (2025)</td><td>\((x,\dot x,\ddot x)\mapsto\) 데이터 manifold까지 거리</td><td class="nok">✘ (NeMF만 인용)</td><td>phase space 위의 field + projection + integrator. 개념적으로 가장 가까움</td></tr>
+  </table></div>
+  <div class="box key">
+    <div class="label">이름의 계보</div>
+    이름이 같은 네 편 중 원본 MF를 직접 언급하는 것은 <b>NeMF 하나</b>입니다. 이름의 연결은 <b>MF (2010) → NeMF (2022, "one of our inspirations") → SMF (2025)와 NRMF (2025)</b>입니다. SMF와 NRMF는 둘 다 NeMF를 인용하지만 원본 MF는 인용하지 않습니다. grasp용 Neural Motion Fields만 MF와 NeMF 어느 쪽도 언급하지 않아서, 이름이 독립적으로 겹친 경우입니다.<br><br>흥미로운 점은 NRMF입니다. NRMF는 NeMF처럼 시퀀스 전체를 시간의 함수로 표현하지 않고, 현재 <b>상태</b>(pose, 속도, 가속도)를 모델링하는 쪽으로 돌아갑니다. 결과적으로 원본 MF의 상태공간 관점과 가장 닮게 됐지만, 그 연결은 인용이 아니라 구조상의 유사성입니다.
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">NeMF: Neural Motion Fields for Kinematic Animation</div><div class="rel">관련도 <span class="dots">●●<span class="off">●●●</span></span> 영감으로 언급</div></div>
+    <div class="meta">He, Saito, Zachary, Rushmeier, Zhou · NeurIPS 2022 (spotlight) · 인용 101 <span class="tag yes">MF 언급 ✔</span></div>
+    <div class="mention yes"><div class="mh">원본 MF 언급 ✔ · 본문 1회 + 참고문헌 [19] <span class="where">(§2.2 Space-Time Models)</span></div>
+      <div class="q">"One of our inspirations, Motion Fields [19], can be seen as a variant of this approach where the time-series dynamics are learned over the spatial kinematic model represented directly by the data and a hand-crafted distance function."</div>
+      <div class="where" style="margin-top:6px">OpenAlex 인용 그래프에는 이 인용이 빠져 있어서, 처음 버전의 이 페이지가 "인용 없음"으로 잘못 적었습니다. 본문에서 직접 확인해 바로잡았습니다.</div>
+    </div>
+    <p>"neural motion field"라는 이름으로 가장 많이 인용되는 논문입니다. 모션 시퀀스 하나를 <b>시간의 연속함수</b> \(f:t\mapsto f(t;z)\)로 표현하는 MLP를 VAE로 학습하고, 이를 motion prior로 써서 latent 최적화로 보간, in-betweening, 경로 재설정을 합니다.</p>
+    <p>MF와의 관계: 이름의 "field"는 NeRF에서 왔다고 본문에 명시합니다("Inspired by the recent success in neural radiance fields (NeRF) … we introduce Neural Motion Fields"). 그러면서도 관련연구에서는 MF를 <b>영감 중 하나</b>로 직접 꼽습니다. NeMF는 MF를 시계열 모델과 대비되는 "space-time model"로 분류합니다. 운동학적 상태공간 자체를 데이터와 손으로 설계한 거리함수로 표현하고, 그 위에서 시간 dynamics를 학습한다는 뜻입니다. NeMF 자신도 이 space-time 계열에 속하지만, field의 정의역은 <b>시간 \(t\)</b>입니다. MF는 <b>상태 \((x,v)\)</b>입니다. 그래서 한 시퀀스 전체를 표현하고 dynamics나 제어 개념은 없습니다. 문제의식 일부는 MF에서 왔지만, 방법은 offline 시퀀스 생성모델(Holden 2016 계열)에 가깝습니다.</p>
+    <div class="links"><a href="https://arxiv.org/pdf/2206.03287" target="_blank">PDF</a><a href="https://cs.yale.edu/homes/che/projects/nemf/" target="_blank">프로젝트</a><a href="https://arxiv.org/abs/2206.03287" target="_blank">arXiv</a></div>
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">SMF: Template-free and Rig-free Animation Transfer using Kinetic Codes (Self-supervised Motion Fields)</div><div class="rel">관련도 <span class="dots">●<span class="off">●●●●</span></span> 이름만</div></div>
+    <div class="meta">Muralikrishnan, Dutt, Mitra · ACM TOG 2025 · 인용 8 · 최신 <span class="tag no">MF 언급 없음</span></div>
+    <div class="mention"><div class="mh">원본 MF 언급 ✘ · Lee 2010은 본문·참고문헌 모두 없음</div>
+      <div class="where">"motion field"라는 말은 NeMF를 가리킬 때만 씁니다:</div>
+      <div class="q">"learning a space of stick figure character motion (e.g., neural motion field [He et al. 2022])…"</div>
+      <div class="q">"…and to learn a motion field through time [He et al. 2022]."</div>
+    </div>
+    <p>"Self-supervised Motion Fields"의 정체입니다. 희소 키포인트 시퀀스를 autoencoder 잠재공간 "Kinetic Codes"에 임베딩합니다. 그리고 <b>공간 gradient 예측기</b>(neural Jacobian field 계열)와 <b>시간 gradient 예측기</b>를 미분가능한 시공간 적분으로 묶어, 템플릿이나 리그 없이 임의 메쉬를 애니메이션합니다. 학습은 희소 모션만으로 하는 self-supervised 방식입니다.</p>
+    <p>MF와의 관계: 목적(리타게팅/애니메이션 전달)과 field의 정의역(메쉬 표면 × 시간)이 모두 다릅니다. 굳이 연결점을 찾자면, 포즈를 직접 예측하지 않고 <b>시간 미분을 예측해 적분</b>한다는 점이 MF의 \(x\oplus v\) 적분과 형식적으로 닮았습니다. 관련 연구로는 NeMF를 "neural motion field"로 인용합니다.</p>
+    <div class="links"><a href="https://arxiv.org/pdf/2504.04831" target="_blank">PDF</a><a href="https://motionfields.github.io/" target="_blank">프로젝트</a><a href="https://arxiv.org/abs/2504.04831" target="_blank">arXiv</a><a href="https://doi.org/10.1145/3763309" target="_blank">DOI</a></div>
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">Geometric Neural Distance Fields for Learning Human Motion Priors (NRMF: Neural Riemannian Motion Fields)</div><div class="rel">관련도 <span class="dots">●●<span class="off">●●●</span></span> 개념 유사</div></div>
+    <div class="meta">Yu, Foti, Zhang, Zhao, Keskin, Zafeiriou · CVPR 2026 (arXiv 2509.09667) · 인용 11 · 최신 <span class="tag no">MF 언급 없음</span></div>
+    <div class="mention"><div class="mh">원본 MF 언급 ✘ · Lee 2010은 본문·참고문헌 모두 없음</div>
+      <div class="where">arXiv 전문에서 "Wampler", "Lee et al. 2010", MF 제목 모두 검색되지 않습니다. 대신 NeMF를 참고문헌 [22]로 여러 번 인용하고, 정량·정성 비교의 baseline으로 씁니다. NeMF와의 차이를 직접 이렇게 적습니다:</div>
+      <div class="q">"Instead of parameterizing the entire motion sequence as done in [22], we propose to model the current state (pose, transition and acceleration) while respecting the geometry."</div>
+    </div>
+    <p>포즈, 속도(transition), 가속도 각각에 대해 neural distance field 3개를 두고, 그 <b>zero level set</b>을 "그럴듯한 모션"으로 정의하는 motion prior입니다. 관절 회전·각속도·각가속도의 곱공간 위에서 정의합니다. (i) 그럴듯한 집합으로 <b>투영</b>하는 adaptive-step 알고리즘과 (ii) 모션을 rollout하는 <b>geometric integrator</b>를 제안하고, denoising, in-betweening, 부분 관측 피팅에 씁니다.</p>
+    <p>MF와의 관계 <span class="mine">해석</span>: 인용 관계는 없지만 이름이 같은 논문 중 구조가 가장 닮았습니다. MF의 motion space \((x,v)\)는 phase space이고, drift correction은 "가장 가까운 데이터 상태로 당기는" 비모수 투영입니다. NRMF는 같은 일을 \((x,\dot x,\ddot x)\) 위에서 <b>학습된 거리장</b>으로 합니다. rollout을 적분으로 한다는 점도 MF의 \(\mathcal I\)와 같은 발상입니다. 다만 제어와 RL은 없습니다.</p>
+    <div class="links"><a href="https://arxiv.org/pdf/2509.09667" target="_blank">PDF</a><a href="https://arxiv.org/abs/2509.09667" target="_blank">arXiv</a></div>
+  </div>
+
+  <div class="rel-card">
+    <div class="top"><div class="t">Neural Motion Fields: Encoding Grasp Trajectories as Implicit Value Functions</div><div class="rel">관련도 <span class="dots">●<span class="off">●●●●</span></span> 구조만 유사</div></div>
+    <div class="meta">Chen, Murali, Sundaralingam, Yang, Garg, Fox · arXiv 2022 (로보틱스) · 인용 7 <span class="tag no">MF 언급 없음</span></div>
+    <div class="mention"><div class="mh">원본 MF 언급 ✘ · 본문·참고문헌 모두 없음</div><div class="where">arXiv 2206.14854 전문에서 Lee 2010과 NeMF 모두 검색되지 않습니다. 로보틱스 쪽에서 이름이 독립적으로 붙은 경우입니다.</div></div>
+    <p>물체 point cloud와 grasp 궤적을 그리퍼 자세 \(SE(3)\) 위의 <b>implicit value function</b>(경로 길이 + 충돌 모듈)으로 인코딩합니다. 그리고 sampling-based MPC로 이 값을 최적화해 움직이는 물체를 reactive하게 잡습니다.</p>
+    <p>MF와의 관계: "연속 상태공간 위의 value function을 두고, 매 스텝 그 값을 올리는 action을 고른다"는 구조가 MF의 \(\pi_L=\arg\max[R+\gamma V]\)와 같습니다. 하지만 도메인이 로봇 grasping이고, V를 RL이 아니라 궤적 데이터에서 지도학습합니다. 계보 관계는 없습니다.</p>
+    <div class="links"><a href="https://arxiv.org/pdf/2206.14854" target="_blank">PDF</a><a href="https://arxiv.org/abs/2206.14854" target="_blank">arXiv</a></div>
+  </div>
+</section>
+
+<!-- ============================ ERRATA ============================ -->
+<section id="errata">
+  <h2><span class="num">8</span>논문 오타 · 읽을 때 주의</h2>
+  <ul>
+    <li><b>MF eq.11</b>: \(\sum_t\gamma R\)은 \(\sum_t\gamma^tR\)이 맞습니다. <b>eq.12·13</b>: \(V\) 앞에 \(\gamma\)가 빠져 있습니다.</li>
+    <li>MF 본문의 "rewrite equation 8"은 eq.10을, "N in equation 12"는 eq.14를 가리킵니다. "(section ??)", "(Equation (??))"는 깨진 참조입니다.</li>
+    <li>MF eq.8의 \(\lVert a_i\rVert\)는 합이 1이 되도록 하는 L1 정규화로 읽어야 합니다.</li>
+    <li>LMM 관련연구는 MF가 "ten nearest neighbors"를 보간한다고 쓰지만, MF 본문은 \(k=15\)입니다.</li>
+    <li>MF의 TOG 게재 제목은 "…Character <i>Locomotion</i>", PDF와 2014 CACM판은 "…Character <i>Animation</i>"입니다.</li>
+    <li>"MM = MF의 greedy approximation"은 Büttner &amp; Clavet의 2015년 발표(Nucl.ai)에서 나온 표현이고, LMM 논문이 이를 인용한 것입니다.</li>
+  </ul>
+</section>
+
+<!-- ============================ FILES ============================ -->
+<section id="files">
+  <h2><span class="num">9</span>파일 · 출처</h2>
+  <ul class="files">
+    <li>논문 PDF와 비디오는 원 저자·학회 페이지 링크로 대체했습니다(저작권, GitHub 파일 크기 제한).</li>
+  </ul>
+  <ul class="files">
+    <li><code>greedy.html</code> MF → MM 단계별 유도 · <code>demo/</code> G1 인터랙티브 데모 (로컬 클론에서는 <code>sh demo/serve.sh</code>) · <a href="https://github.com/whitealex95/motion-fields-vs-mm" target="_blank">소스 저장소</a> · <code>tools/build_mf.py</code> MF 오프라인 사전계산(kNN 그래프 + fitted value iteration)</li>
+  </ul>
+  <p class="small">출처: <a href="https://grail.cs.washington.edu/projects/motion-fields/" target="_blank">Motion Fields 프로젝트 페이지 (UW GRAIL)</a> · <a href="https://theorangeduck.com/page/learned-motion-matching" target="_blank">Learned Motion Matching (theorangeduck.com)</a> · 인용 수: <a href="https://openalex.org/" target="_blank">OpenAlex</a> (2026-11-26 조회). 원본 MF 언급 여부: 각 논문 PDF 전문(본문 + 참고문헌)을 직접 검색해 확인. 각 논문의 설명은 초록과 본문 확인을 바탕으로 썼고, "해석" 표시가 붙은 내용은 원 논문에 없는 정리입니다.</p>
+</section>
+
+<footer>Motion Fields vs Motion Matching · 개인 학습 노트</footer>
+</main>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  if (window.renderMathInElement) {
+    renderMathInElement(document.body, {
+      delimiters: [
+        { left: '$$', right: '$$', display: true },
+        { left: '\\(', right: '\\)', display: false }
+      ],
+      throwOnError: false,
+      strict: false,
+      ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'svg']
+    });
+  }
+  var links = Array.prototype.slice.call(document.querySelectorAll('nav.toc a'));
+  var targets = links.map(function (a) { return document.querySelector(a.getAttribute('href')); });
+  function onScroll() {
+    var y = window.scrollY + 120, idx = 0;
+    targets.forEach(function (t, i) { if (t && t.offsetTop <= y) idx = i; });
+    links.forEach(function (a, i) { a.classList.toggle('active', i === idx); });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+});
+</script>
+</body>
+</html>

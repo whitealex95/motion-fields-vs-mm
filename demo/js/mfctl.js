@@ -1,0 +1,291 @@
+// Motion Fields (Lee et al. 2010) controller on the motionmatching-g1 database.
+// State m = (x, v): x = 29 dof + pelvis-local pos/rot + root (pos, yaw); v = per-frame difference.
+// Every frame: k-NN neighbourhood -> k sampled actions (eq.8) -> integrate each (eq.3-6) ->
+// score R + gamma V(next) with the value table precomputed by tools/build_mf.py -> apply the best.
+// Feature code must match build_mf.py; boot() checks parity against mf.json.
+
+const FPS = 30;
+const VD = 38;                          // velocity layout: 29 dof | 3 plp | 3 plr(log) | 2 root xy (local) | 1 yaw
+const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
+
+function qmul(a, b) {
+  return [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+          a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+          a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+          a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
+}
+const qinv = (q) => [q[0], -q[1], -q[2], -q[3]];
+function qrot(q, v) {
+  const u = [q[1], q[2], q[3]], w = q[0];
+  const t = [2 * (u[1] * v[2] - u[2] * v[1]), 2 * (u[2] * v[0] - u[0] * v[2]), 2 * (u[0] * v[1] - u[1] * v[0])];
+  return [v[0] + w * t[0] + (u[1] * t[2] - u[2] * t[1]),
+          v[1] + w * t[1] + (u[2] * t[0] - u[0] * t[2]),
+          v[2] + w * t[2] + (u[0] * t[1] - u[1] * t[0])];
+}
+function qlog(q) {                       // scaled angle-axis (2 log q)
+  let w = q[0], x = q[1], y = q[2], z = q[3];
+  if (w < 0) { w = -w; x = -x; y = -y; z = -z; }
+  const l = Math.hypot(x, y, z);
+  const h = l < 1e-6 ? 1.0 : Math.atan2(l, w) / l;
+  return [2 * h * x, 2 * h * y, 2 * h * z];
+}
+function qexp(r) {
+  const hx = r[0] / 2, hy = r[1] / 2, hz = r[2] / 2, a = Math.hypot(hx, hy, hz);
+  const s = a < 1e-6 ? 1.0 : Math.sin(a) / a;
+  return [Math.cos(a), s * hx, s * hy, s * hz];
+}
+function qnorm(q) { const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return [q[0] / n, q[1] / n, q[2] / n, q[3] / n]; }
+
+export class MFController {
+  constructor(mmMeta, A, mfMeta, mfBuf) {
+    this.A = A; this.P = mfMeta;
+    this.K = mfMeta.k; this.KG = mfMeta.kg; this.DIM = mfMeta.dim; this.NTH = mfMeta.n_theta;
+    this.speeds = mfMeta.speeds; this.NS = this.speeds.length;
+    this.gamma = mfMeta.gamma; this.lambdaS = mfMeta.lambda_s; this.eps = mfMeta.eps; this.cv = mfMeta.c_v;
+    this.sb = Float32Array.from(mfMeta.beta, Math.sqrt);
+    this.clipNames = mmMeta.clip_names; this.starts = A.starts; this.stops = A.stops;
+    this.searchClips = Array.from(A.search_clips);
+    // settings (UI)
+    this.delta = mfMeta.delta; this.policy = 'value'; this.oneHot = false; this.pullChosen = false;
+
+    // valid DB states: frames of search clips with two successors
+    const vidx = [];
+    for (const c of this.searchClips) for (let g = A.starts[c]; g < A.stops[c] - 2; g++) vidx.push(g);
+    this.vidx = Int32Array.from(vidx); this.n = vidx.length;
+    if (this.n !== mfMeta.n) throw new Error(`MF state count mismatch ${this.n} vs ${mfMeta.n}`);
+    this.NA = mfMeta.na;
+    this.g2v = new Int32Array(this.NA + 2).fill(-1);
+    for (let i = 0; i < this.n; i++) this.g2v[vidx[i]] = i;
+    this.clipOfG = A.clip_id;
+
+    // per-frame velocities v_g = x_{g+1} (-) x_g
+    const NA = this.NA, vel = new Float32Array(NA * VD);
+    for (let g = 0; g < NA - 1; g++) {
+      if (A.clip_id[g + 1] !== A.clip_id[g]) continue;
+      const o = g * VD;
+      for (let j = 0; j < 29; j++) vel[o + j] = A.dof[(g + 1) * 29 + j] - A.dof[g * 29 + j];
+      for (let j = 0; j < 3; j++) vel[o + 29 + j] = A.pelvLocalPos[(g + 1) * 3 + j] - A.pelvLocalPos[g * 3 + j];
+      const r = qlog(qmul(this.plr(g + 1), qinv(this.plr(g))));
+      vel[o + 32] = r[0]; vel[o + 33] = r[1]; vel[o + 34] = r[2];
+      const th = A.simTheta[g], c = Math.cos(-th), s = Math.sin(-th);
+      const dx = A.simPos[(g + 1) * 3] - A.simPos[g * 3], dy = A.simPos[(g + 1) * 3 + 1] - A.simPos[g * 3 + 1];
+      vel[o + 35] = c * dx - s * dy; vel[o + 36] = s * dx + c * dy;
+      vel[o + 37] = wrap(A.simTheta[g + 1] - th);
+    }
+    this.vel = vel;
+
+    // DB features
+    this.F = new Float32Array(this.n * this.DIM); this.sq = new Float32Array(this.n);
+    const tmpV = new Float32Array(VD);
+    for (let i = 0; i < this.n; i++) {
+      const g = vidx[i];
+      for (let j = 0; j < VD; j++) tmpV[j] = vel[g * VD + j];
+      this._feat(A.dof.subarray(g * 29, g * 29 + 29), this.plr(g), A.pelvLocalPos[g * 3 + 2], tmpV, this.F, i * this.DIM);
+      let s = 0; for (let j = 0; j < this.DIM; j++) { const x = this.F[i * this.DIM + j]; s += x * x; } this.sq[i] = s;
+    }
+    // graph + value table
+    const gh = mfMeta.arrays.G, vh = mfMeta.arrays.V;
+    this.G = new Uint16Array(mfBuf, gh.offset, gh.shape[0] * gh.shape[1]);
+    const Vq = new Uint16Array(mfBuf, vh.offset, vh.shape[0] * vh.shape[1] * vh.shape[2]);
+    this.V = new Float32Array(Vq.length);
+    const vr = (mfMeta.v_max - mfMeta.v_min) / 65535;
+    for (let i = 0; i < Vq.length; i++) this.V[i] = mfMeta.v_min + Vq[i] * vr;
+    // parity check against python features
+    let maxErr = 0;
+    mfMeta.parity.rows.forEach((row, r) => {
+      for (let j = 0; j < this.DIM; j++) maxErr = Math.max(maxErr, Math.abs(this.F[row * this.DIM + j] - mfMeta.parity.F[r][j]));
+    });
+    this.parityErr = maxErr;
+
+    this.stamp = new Int32Array(this.n); this.stampId = 1;
+    this.reset();
+  }
+
+  plr(g) { const o = g * 4, a = this.A.pelvLocalRot; return [a[o], a[o + 1], a[o + 2], a[o + 3]]; }
+  clipOf(g) { return this.A.clip_id[g]; }
+
+  _feat(dof, plr, plpz, v, out, o) {
+    const sb = this.sb;
+    for (let j = 0; j < 29; j++) { out[o + j] = sb[j] * dof[j]; out[o + 29 + j] = sb[j] * (dof[j] + v[j]); }
+    const S = Math.SQRT1_2, ex = qrot(plr, [1, 0, 0]), ez = qrot(plr, [0, 0, 1]);
+    out[o + 58] = S * ex[0]; out[o + 59] = S * ex[1]; out[o + 60] = S * ex[2];
+    out[o + 61] = S * ez[0]; out[o + 62] = S * ez[1]; out[o + 63] = S * ez[2];
+    out[o + 64] = S * plpz;
+    out[o + 65] = this.cv * v[35] * FPS; out[o + 66] = this.cv * v[36] * FPS; out[o + 67] = this.cv * v[37] * FPS;
+  }
+
+  reset(startG) {
+    const A = this.A;
+    const g = startG ?? Math.min(A.stops[0] - 3, A.starts[0] + 30);
+    this.dof = Array.from(A.dof.subarray(g * 29, g * 29 + 29));
+    this.plp = [A.pelvLocalPos[g * 3], A.pelvLocalPos[g * 3 + 1], A.pelvLocalPos[g * 3 + 2]];
+    this.plrq = this.plr(g);
+    this.rootPos = [A.simPos[g * 3], A.simPos[g * 3 + 1], 0];
+    this.rootYaw = A.simTheta[g];
+    this.v = Float32Array.from(this.vel.subarray(g * VD, g * VD + VD));
+    this.desiredYaw = this.rootYaw;
+    this.diag = null;
+    this.speed = 0;
+  }
+
+  // k-NN of a feature vector over all DB states (exact) -> {idx (valid ids), d2}
+  _knnExact(f, K) {
+    const n = this.n, D = this.DIM, F = this.F;
+    const bi = new Int32Array(K).fill(-1), bd = new Float64Array(K).fill(Infinity);
+    for (let i = 0; i < n; i++) {
+      let s = 0; const o = i * D; const lim = bd[K - 1];
+      for (let j = 0; j < D; j++) { const d = f[j] - F[o + j]; s += d * d; if (s >= lim) break; }
+      if (s < lim) {
+        let p = K - 1; while (p > 0 && bd[p - 1] > s) { bd[p] = bd[p - 1]; bi[p] = bi[p - 1]; p--; }
+        bd[p] = s; bi[p] = i;
+      }
+    }
+    return { idx: bi, d2: bd };
+  }
+  // k-NN restricted to graph neighbours of the successors of `seeds` (valid ids)
+  _knnLocal(f, seeds, K) {
+    const D = this.DIM, F = this.F, G = this.G, KG = this.KG;
+    const id = ++this.stampId;
+    const bi = new Int32Array(K).fill(-1), bd = new Float64Array(K).fill(Infinity);
+    for (const sv of seeds) {
+      let nx = this.g2v[this.vidx[sv] + 1]; if (nx < 0) nx = sv;
+      for (let q = 0; q < KG; q++) {
+        const i = G[nx * KG + q];
+        if (this.stamp[i] === id) continue; this.stamp[i] = id;
+        let s = 0; const o = i * D; const lim = bd[K - 1];
+        for (let j = 0; j < D; j++) { const d = f[j] - F[o + j]; s += d * d; if (s >= lim) break; }
+        if (s < lim) {
+          let p = K - 1; while (p > 0 && bd[p - 1] > s) { bd[p] = bd[p - 1]; bi[p] = bi[p - 1]; p--; }
+          bd[p] = s; bi[p] = i;
+        }
+      }
+    }
+    return { idx: bi, d2: bd };
+  }
+  _weights(d2) {
+    const w = new Float64Array(d2.length); let t = 0;
+    for (let i = 0; i < d2.length; i++) { w[i] = 1 / (Math.max(d2[i], 0) + this.eps); t += w[i]; }
+    for (let i = 0; i < d2.length; i++) w[i] /= t;
+    return w;
+  }
+  _valueAt(nbIdx, w, theta, sBin) {      // similarity-weighted + linear-in-theta interpolation
+    const NTH = this.NTH, NS = this.NS, binw = 2 * Math.PI / NTH;
+    let u = (wrap(theta) + Math.PI) / binw - 0.5; const lo = Math.floor(u), f = u - lo;
+    const b0 = ((lo % NTH) + NTH) % NTH, b1 = (b0 + 1) % NTH;
+    let v = 0;
+    for (let l = 0; l < nbIdx.length; l++) {
+      const o = nbIdx[l] * NTH * NS;
+      v += w[l] * ((1 - f) * this.V[o + b0 * NS + sBin] + f * this.V[o + b1 * NS + sBin]);
+    }
+    return v;
+  }
+
+  // integrate one action: returns {vp (applied velocity), yp (next state velocity), dof, plr, plp, feat}
+  _integrate(a, nbG, pullG) {
+    const K = nbG.length, vel = this.vel, d = this.delta;
+    const vb = new Float64Array(VD), yb = new Float64Array(VD);
+    for (let l = 0; l < K; l++) {
+      if (a[l] === 0) continue;
+      const o = nbG[l] * VD, o2 = (nbG[l] + 1) * VD;
+      for (let j = 0; j < VD; j++) { vb[j] += a[l] * vel[o + j]; yb[j] += a[l] * vel[o2 + j]; }
+    }
+    // pull: (x_bar (+) v_bar) (-) x  for the body; root parts are velocities (root is factored out)
+    const A = this.A, gp1 = pullG + 1;
+    const pull = new Float64Array(VD);
+    for (let j = 0; j < 29; j++) pull[j] = A.dof[gp1 * 29 + j] - this.dof[j];
+    for (let j = 0; j < 3; j++) pull[29 + j] = A.pelvLocalPos[gp1 * 3 + j] - this.plp[j];
+    const r = qlog(qmul(this.plr(gp1), qinv(this.plrq))); pull[32] = r[0]; pull[33] = r[1]; pull[34] = r[2];
+    for (let j = 35; j < 38; j++) pull[j] = vel[pullG * VD + j];
+    const vp = new Float64Array(VD), yp = new Float32Array(VD);
+    for (let j = 0; j < VD; j++) {
+      vp[j] = (1 - d) * vb[j] + d * pull[j];
+      yp[j] = (1 - d) * yb[j] + d * vel[gp1 * VD + j];
+    }
+    const dof = this.dof.map((x, j) => x + vp[j]);
+    const plp = [this.plp[0] + vp[29], this.plp[1] + vp[30], this.plp[2] + vp[31]];
+    const plr = qnorm(qmul(qexp([vp[32], vp[33], vp[34]]), this.plrq));
+    const feat = new Float32Array(this.DIM);
+    this._feat(dof, plr, plp[2], yp, feat, 0);
+    return { vp, yp, dof, plp, plr, feat };
+  }
+
+  // gait: 0 idle / 1 walk / 2 run ; desiredDir: unit [x,y] or null (keep previous)
+  step(desiredDir, gait) {
+    if (desiredDir) this.desiredYaw = Math.atan2(desiredDir[1], desiredDir[0]);
+    const sBin = gait, sDes = this.speeds[sBin];
+    const theta = wrap(this.desiredYaw - this.rootYaw);
+    const K = this.K;
+    // 1) neighbourhood of the current state
+    const f = new Float32Array(this.DIM);
+    this._feat(this.dof, this.plrq, this.plp[2], this.v, f, 0);
+    const nn = this._knnExact(f, K);
+    const w = this._weights(nn.d2);
+    const nbV = nn.idx, nbG = Array.from(nbV, (i) => this.vidx[i]);
+    // 2) actions
+    let acts = [];
+    if (this.policy === 'passive') acts.push({ a: Array.from(w), j: -1 });
+    else for (let j = 0; j < K; j++) {
+      let a;
+      if (this.oneHot) { a = new Array(K).fill(0); a[j] = 1; }
+      else { a = Array.from(w); a[j] = 1; const t = 2 - w[j]; a = a.map((x) => x / t); }
+      acts.push({ a, j });
+    }
+    // 3) evaluate
+    let best = -1, bestQ = -Infinity;
+    for (const act of acts) {
+      const pullG = (this.pullChosen && act.j >= 0) ? nbG[act.j] : nbG[0];
+      const it = this._integrate(act.a, nbG, pullG);
+      const dyaw = it.vp[37];
+      const spd = Math.hypot(it.vp[35], it.vp[36]) * FPS;
+      const th2 = wrap(theta - dyaw);
+      const R = -(Math.abs(th2) + this.lambdaS * Math.abs(spd - sDes));
+      let Vn = 0;
+      if (this.policy === 'value') {
+        const nn2 = this._knnLocal(it.feat, nbV, K);
+        Vn = this._valueAt(nn2.idx, this._weights(nn2.d2), th2, sBin);
+      }
+      act.it = it; act.R = R; act.gV = this.gamma * Vn; act.Q = R + (this.policy === 'value' ? this.gamma * Vn : 0);
+      act.spd = spd; act.dyaw = dyaw;
+      if (act.Q > bestQ) { bestQ = act.Q; best = acts.indexOf(act); }
+    }
+    const ch = acts[best], it = ch.it;
+    // 4) apply
+    const vp = it.vp;
+    const c = Math.cos(this.rootYaw), s = Math.sin(this.rootYaw);
+    this.rootPos = [this.rootPos[0] + c * vp[35] - s * vp[36], this.rootPos[1] + s * vp[35] + c * vp[36], 0];
+    this.rootYaw = wrap(this.rootYaw + vp[37]);
+    this.dof = it.dof; this.plp = it.plp; this.plrq = it.plr; this.v = it.yp; this.speed = ch.spd;
+    // 5) diagnostics
+    const mix = new Float64Array(this.clipNames.length);
+    ch.a.forEach((x, l) => { mix[this.clipOf(nbG[l])] += x; });
+    let pullMag = 0; for (let j = 0; j < 29; j++) { const dd = this.A.dof[(nbG[0] + 1) * 29 + j] - this.dof[j]; pullMag += dd * dd; }
+    this.diag = {
+      nbG, w: Array.from(w), d: Array.from(nn.d2, (x) => Math.sqrt(Math.max(x, 0))),
+      nearestG: nbG[0], nearestD: Math.sqrt(Math.max(nn.d2[0], 0)), chosen: ch.j, chosenA: ch.a,
+      acts: acts.map((x) => ({ j: x.j, R: x.R, gV: x.gV, Q: x.Q, spd: x.spd, dyaw: x.dyaw })),
+      theta, mix: Array.from(mix), dominantG: nbG[ch.a.indexOf(Math.max(...ch.a))], pullMag: Math.sqrt(pullMag),
+    };
+    return this.qpos();
+  }
+
+  qpos() {
+    const out = new Float64Array(36);
+    const c = Math.cos(this.rootYaw / 2), s = Math.sin(this.rootYaw / 2), qy = [c, 0, 0, s];
+    const pp = qrot(qy, this.plp), pr = qmul(qy, this.plrq);
+    out[0] = this.rootPos[0] + pp[0]; out[1] = this.rootPos[1] + pp[1]; out[2] = pp[2];
+    out[3] = pr[0]; out[4] = pr[1]; out[5] = pr[2]; out[6] = pr[3];
+    for (let j = 0; j < 29; j++) out[7 + j] = this.dof[j];
+    return out;
+  }
+  // DB frame g posed at the character's root (ghost of the drift target)
+  ghostQpos(g) {
+    const A = this.A, out = new Float64Array(36);
+    const c = Math.cos(this.rootYaw / 2), s = Math.sin(this.rootYaw / 2), qy = [c, 0, 0, s];
+    const plp = [A.pelvLocalPos[g * 3], A.pelvLocalPos[g * 3 + 1], A.pelvLocalPos[g * 3 + 2]];
+    const pp = qrot(qy, plp), pr = qmul(qy, this.plr(g));
+    out[0] = this.rootPos[0] + pp[0]; out[1] = this.rootPos[1] + pp[1]; out[2] = pp[2];
+    out[3] = pr[0]; out[4] = pr[1]; out[5] = pr[2]; out[6] = pr[3];
+    for (let j = 0; j < 29; j++) out[7 + j] = A.dof[g * 29 + j];
+    return out;
+  }
+}

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MF vs MM Demo</title>
+<style>
+  :root {
+    --bg: #161614; --panel: #1e1e1b; --panel2: #262622; --line: #34332e; --ink: #ece9e2; --muted: #a29e95; --faint: #6f6c65;
+    --mm: #f0905a; --mf: #4fc7b8; --accent: #7aa2ff; --warn: #e8b53c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif; font-size: 14px; }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  header#bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+    padding: 8px 14px; background: #11110fee; border-bottom: 1px solid var(--line); backdrop-filter: blur(6px); }
+  header#bar .title { font-weight: 700; margin-right: 6px; }
+  header#bar .title .mm { color: var(--mm); } header#bar .title .mf { color: var(--mf); }
+  .grp { display: flex; gap: 6px; align-items: center; }
+  button, select { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 13px; cursor: pointer; }
+  button:hover { border-color: var(--faint); }
+  button.on { border-color: var(--accent); color: #fff; }
+  button.primary { background: #2b3b63; border-color: #3f5591; }
+  label.tg { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); font-size: 13px; cursor: pointer; }
+  #view { position: relative; height: 54vh; min-height: 340px; border-bottom: 1px solid var(--line); }
+  #view canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .vlabel { position: absolute; top: 10px; font-size: 13px; font-weight: 700; padding: 3px 9px; border-radius: 6px; background: #000a; pointer-events: none; }
+  .vlabel.mm { left: 12px; color: var(--mm); } .vlabel.mf { left: calc(50% + 12px); color: var(--mf); }
+  .vhud { position: absolute; top: 40px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; color: #f3efe6;
+    white-space: pre; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  .vhud.mm { left: 14px; } .vhud.mf { left: calc(50% + 14px); }
+  .flash { position: absolute; top: 10px; font-weight: 700; color: #fff; background: var(--mm); border-radius: 6px; padding: 3px 9px; opacity: 0; transition: opacity .25s; pointer-events: none; left: 210px; }
+  #divider { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: #000; pointer-events: none; }
+  #cmd { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 7px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; align-items: center; }
+  #cmd b { color: var(--ink); }
+  #cmd .key { display: inline-block; min-width: 18px; text-align: center; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin: 0 1px; font-size: 12px; color: var(--ink); }
+  #inspect { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px 14px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 12px; min-width: 0; }
+  .panel.mm { border-top: 3px solid var(--mm); } .panel.mf { border-top: 3px solid var(--mf); }
+  .panel h3 { margin: 2px 0 6px; font-size: 15px; } .panel.mm h3 { color: var(--mm); } .panel.mf h3 { color: var(--mf); }
+  .panel .sub { color: var(--muted); font-size: 12.5px; margin: -2px 0 8px; line-height: 1.5; }
+  .stats { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--ink); background: var(--panel2); border-radius: 6px; padding: 6px 8px; line-height: 1.55; white-space: pre-wrap; min-height: 3.2em; }
+  .cap { color: var(--muted); font-size: 12px; margin: 10px 0 3px; display: flex; justify-content: space-between; gap: 8px; }
+  .cap i { font-style: normal; color: var(--faint); }
+  .panel canvas { display: block; width: 100%; background: #171715; border-radius: 6px; }
+  ol.log { margin: 4px 0 0; padding-left: 0; list-style: none; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; max-height: 128px; overflow-y: auto; color: var(--muted); }
+  ol.log li { padding: 2px 4px; border-bottom: 1px solid #2a2926; }
+  ol.log li b { color: var(--ink); font-weight: 600; }
+  details.settings { margin-top: 10px; background: var(--panel2); border-radius: 6px; padding: 6px 10px; }
+  details.settings summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .row { display: grid; grid-template-columns: 150px 1fr 64px; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; color: var(--muted); }
+  .row input[type=range] { width: 100%; }
+  .row .val { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--ink); text-align: right; }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .note { font-size: 12px; color: var(--faint); margin-top: 6px; line-height: 1.5; }
+  #series { padding: 0 14px 12px; }
+  #series .panel { padding: 10px 12px; }
+  #results { padding: 0 14px 12px; display: none; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  td.mm { color: var(--mm); } td.mf { color: var(--mf); }
+  #explain { padding: 0 14px 40px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  #explain .panel p, #explain .panel li { color: #cfcbc2; line-height: 1.6; font-size: 13.5px; }
+  #explain .panel ul { padding-left: 18px; margin: 6px 0; }
+  #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); z-index: 50; padding: 24px; }
+  #boot .card { max-width: 620px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px 24px; line-height: 1.6; }
+  #boot code { background: #000; padding: 2px 6px; border-radius: 4px; }
+  @media (max-width: 900px) {
+    #inspect, #explain { grid-template-columns: minmax(0, 1fr); }
+    #view { height: 70vh; }
+  }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="boot"><div class="card" id="bootMsg">G1 모델과 모션 DB(약 23MB)를 불러오는 중…</div></div>
+
+<header id="bar">
+  <span class="title"><span class="mm">Motion Matching</span> vs <span class="mf">Motion Fields</span> · G1</span>
+  <span class="grp">
+    <button id="bPlay" title="재생/일시정지 (P)">⏸ 일시정지</button>
+    <button id="bStep" title="한 프레임 진행 (.)">⏭ 1프레임</button>
+    <select id="sSpeed" title="시뮬레이션 속도">
+      <option value="1">1×</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option><option value="0.1">0.1×</option>
+    </select>
+    <button id="bReset" title="둘 다 초기 상태로 (Space)">↺ 리셋</button>
+  </span>
+  <span class="grp">
+    <select id="sScen" title="같은 명령 시퀀스를 두 방법에 입력">
+      <option value="0">시나리오: 180° 반전 (달리기)</option>
+      <option value="1">시나리오: 90° 좌·우 (걷기)</option>
+      <option value="2">시나리오: 지그재그 ±60° (달리기)</option>
+      <option value="3">시나리오: 정지 ↔ 출발</option>
+    </select>
+    <button id="bScen" class="primary">▶ 시나리오 실행</button>
+  </span>
+  <span class="grp">
+    <label class="tg"><input type="checkbox" id="cGhost" checked> 고스트</label>
+    <label class="tg"><input type="checkbox" id="cGizmo" checked> 목표 궤적/방향</label>
+    <label class="tg"><input type="checkbox" id="cTrail" checked> 발자취</label>
+  </span>
+  <span class="grp" style="margin-left:auto"><a href="../greedy.html">수식 유도</a> · <a href="../index.html">비교 노트</a></span>
+</header>
+
+<div id="view">
+  <div class="vlabel mm">Motion Matching</div><div class="vlabel mf">Motion Fields</div>
+  <div class="flash" id="flash">JUMP</div>
+  <div class="vhud mm" id="hudMM"></div><div class="vhud mf" id="hudMF"></div>
+  <div id="divider"></div>
+</div>
+
+<div id="cmd">
+  <span>명령: <b id="cmdTxt">대기</b></span>
+  <span><span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span> 방향(카메라 기준) · <span class="key">Shift</span> 걷기 · 키 없음 = 정지 · <span class="key">P</span> 일시정지 · <span class="key">.</span> 1프레임 · <span class="key">Space</span> 리셋 · 드래그 회전 · 휠 줌</span>
+</div>
+
+<section id="inspect">
+  <div class="panel mm">
+    <h3>Motion Matching: 전환 = 점프</h3>
+    <div class="sub">N프레임마다 DB 전체를 검색해서 비용이 더 낮은 프레임이 있으면 <b>그 프레임으로 점프</b>합니다. 생긴 포즈 차이는 inertialization 오프셋으로 가리고, 오프셋은 수 프레임에 걸쳐 0으로 줄어듭니다.</div>
+    <div class="stats" id="mmStats"></div>
+    <div class="cap"><span>DB 타임라인: 재생 위치 · 최근 점프 · 마지막 검색 후보</span><i>● 재생 위치 ○ 후보(순위) ⌒ 점프</i></div>
+    <canvas id="mmTL" style="height:118px"></canvas>
+    <canvas id="mmZoom" style="height:34px;margin-top:4px"></canvas>
+    <div class="cap"><span>마지막 검색: 현재 프레임(계속) vs 상위 5개 후보</span><i>회색 = 포즈 항 φ · 주황 = 궤적 항 τ</i></div>
+    <canvas id="mmCost" style="height:150px"></canvas>
+    <div class="cap"><span>전환 기록 (최근 순)</span><i>시각 · 출발 → 도착 · 비용</i></div>
+    <ol class="log" id="mmLog"></ol>
+    <details class="settings"><summary>MM 설정</summary>
+      <div class="row"><span>검색 간격</span><input type="range" id="rSearch" min="0.0333" max="0.6" step="0.0333"><span class="val" id="vSearch"></span></div>
+      <div class="row"><span>inertialization half-life</span><input type="range" id="rInert" min="0.01" max="0.4" step="0.005"><span class="val" id="vInert"></span></div>
+      <div class="row"><span>current bias</span><input type="range" id="rBias" min="0" max="0.5" step="0.01"><span class="val" id="vBias"></span></div>
+      <div class="presets"><button id="pMM">MM 기본값 (motionmatching-g1)</button></div>
+      <div class="note">검색 간격 = greedy.html 7단계의 N. half-life ↔ MF의 δ: δ<sub>eq</sub> = 1 − 2<sup>−Δt/h</sup>.</div>
+    </details>
+  </div>
+
+  <div class="panel mf">
+    <h3>Motion Fields: 전환 = 흐름</h3>
+    <div class="sub">매 프레임 현재 상태의 k=15 이웃을 찾고, 15개 후보 action(이웃 가중치 재분배) 각각에 대해 <b>R + γV(다음 상태)</b>를 계산해서 최댓값을 고릅니다. 점프가 없고, 이웃들의 velocity를 섞어 적분하므로 출처 클립이 <b>조금씩</b> 바뀝니다.</div>
+    <div class="stats" id="mfStats"></div>
+    <div class="cap"><span>DB 타임라인: 이웃 15개 (크기 = 선택한 action의 가중치)</span><i>◎ 최근접(drift 대상) · 흐린 점 = 주도 이웃 궤적</i></div>
+    <canvas id="mfTL" style="height:118px"></canvas>
+    <canvas id="mfZoom" style="height:34px;margin-top:4px"></canvas>
+    <div class="cap"><span>이번 프레임의 action 점수 Q = R + γV</span><i>막대 = Q − min Q · 왼쪽 = passive 가중치 w<sub>j</sub></i></div>
+    <canvas id="mfQ" style="height:196px"></canvas>
+    <div class="cap"><span>이번 프레임 출처 클립 혼합</span><i>Σ a<sub>l</sub> (클립별)</i></div>
+    <canvas id="mfMix" style="height:22px"></canvas>
+    <details class="settings"><summary>MF 설정 (greedy.html의 단계 재현)</summary>
+      <div class="row"><span>policy</span><select id="sPolicy"><option value="value">value: R + γV (논문)</option><option value="greedy">greedy: R만 (π_G)</option><option value="passive">passive: a = w</option></select><span></span></div>
+      <div class="row"><span>action 집합</span><select id="sAct"><option value="convex">convex a⁽ʲ⁾ (논문 eq.8)</option><option value="onehot">one-hot e_j (1단계)</option></select><span></span></div>
+      <div class="row"><span>drift δ</span><input type="range" id="rDelta" min="0" max="1" step="0.01"><span class="val" id="vDelta"></span></div>
+      <div class="row"><span>pull 대상</span><select id="sPull"><option value="nearest">최근접 m̄ (논문)</option><option value="chosen">선택한 이웃 j (2단계)</option></select><span></span></div>
+      <div class="presets"><button id="pMF">MF 기본값 (논문)</button><button id="pMF2MM">MF → "매 프레임 MM" (1+2단계)</button></div>
+      <div class="note">V는 기본 설정(δ=0.1, convex action, k=15)으로 오프라인 학습됐습니다(<code>tools/build_mf.py</code>, 765회 반복). 설정을 바꾸면 V는 그대로라 근사가 됩니다.</div>
+      <div class="note">"MF → 매 프레임 MM" 모드에서는 캐릭터가 항상 정확히 DB 프레임 위에 있습니다(<code>m<sub>t+1</sub> = m<sub>j+1</sub></code>). 하지만 매 프레임 15개 이웃 중 하나로 옮겨 다니고(달리기 8초 테스트에서 240프레임 중 229번 비연속), inertialization도 없어서 떨림이 그대로 보입니다. MM이 7단계(N프레임마다 결정 + current bias)와 inertialization을 두는 이유가 여기서 보입니다.</div>
+    </details>
+  </div>
+</section>
+
+<section id="series"><div class="panel">
+  <div class="cap" style="margin-top:0"><span>최근 10초: ① heading 오차 ② 속도 ③ 연속성 처리량 ④ 출처 클립</span><i>점선 = 명령 변경</i></div>
+  <canvas id="ts" style="height:360px"></canvas>
+</div></section>
+
+<section id="results"><div class="panel">
+  <div class="cap" style="margin-top:0"><span id="resTitle">시나리오 결과</span><i>응답 시간 = 명령 후 |heading 오차| &lt; 10°에 처음 도달한 시간</i></div>
+  <table id="resTable"></table>
+</div></section>
+
+<section id="explain">
+  <div class="panel mm"><h3>MM에서 전환이 일어나는 방식</h3>
+    <ul>
+      <li>검색 타이머(기본 0.15초)가 0이 되면 query <code>x̂ = [φ(현재 프레임); τ̂]</code>를 만들고 DB 전체에서 최근접을 찾습니다. 위의 비용 막대가 그 결과입니다.</li>
+      <li>최근접 비용이 (현재 비용 − bias)보다 낮을 때만 <b>점프</b>합니다. 이때 타임라인에 호(⌒)가 그려지고, 3D 화면 위에 JUMP 표시가 뜨고, 발밑에 링이 생깁니다.</li>
+      <li>점프 직후 포즈 차이가 오프셋으로 저장되고 ③의 주황 선처럼 감쇠합니다. 고스트(반투명)는 오프셋을 뺀 <b>DB 원본 프레임</b>이라, 점프 직후 몸과 고스트가 어긋났다가 다시 겹치는 것이 보입니다.</li>
+      <li>④의 주황 띠는 재생 중인 클립입니다. 바뀌는 순간이 <b>계단</b>처럼 끊깁니다.</li>
+    </ul>
+  </div>
+  <div class="panel mf"><h3>MF에서 전환이 일어나는 방식</h3>
+    <ul>
+      <li>매 프레임 이웃 15개가 새로 정해지고(타임라인의 점들), 15개 action 중 Q가 가장 큰 것이 선택됩니다. 한 action은 이웃 하나에 최소 50% 가중치를 줍니다.</li>
+      <li>캐릭터 포즈는 DB 프레임이 아니라 <b>이웃 velocity 블렌드의 적분</b>입니다. 고스트는 최근접 DB 프레임(drift 대상)이고, ③의 청록 선이 그 거리 d(m, m̄)입니다.</li>
+      <li>④의 청록 영역은 이웃 가중치를 클립별로 합한 혼합 비율입니다. 한 클립에서 다른 클립으로 <b>섞이면서</b> 넘어갑니다.</li>
+      <li>MF 설정에서 one-hot + δ=1 + "선택한 이웃"으로 바꾸면(greedy.html 1·2단계) MF가 "매 프레임 kNN 안에서 점프하는 MM"으로 바뀝니다.</li>
+    </ul>
+  </div>
+  <div class="panel" style="grid-column: 1 / -1"><h3 style="color:var(--ink)">구현 메모</h3>
+    <p>데이터와 G1 메쉬, FK, MM 로직은 <a href="https://jhkim.me/motionmatching-g1/" target="_blank">motionmatching-g1</a>의 것을 그대로 씁니다(점프 스킬 J는 제외). MF는 같은 DB의 walk/run/push 6개 클립(29,620개 상태)에서 논문 수식대로 구현했습니다: k=15, δ=0.1, γ=0.99, heading 18칸 × 목표 속도 3칸(정지 0 / 걷기 1.1 / 달리기 2.5 m/s). 거리 d는 eq.1처럼 뼈 길이로 가중한 현재·다음 관절각, 골반 자세, root 속도를 씁니다. root 속도 가중치만 논문과 달리 분산의 1/3이 되도록 맞췄습니다.</p>
+    <p>두 방법은 같은 명령(방향 + 정지/걷기/달리기)을 받지만, 목표 속도는 각자의 원래 정의를 따릅니다. MM은 motionmatching-g1의 desired velocity(달리기 5 m/s, 걷기 2 m/s)를 쓰고, MF는 reward의 목표 속도(2.5 / 1.1 m/s)를 씁니다. 방향키(바라보는 방향 따로 지정)는 MF의 task에 없어서 쓰지 않습니다. 발 미끄럼 IK는 양쪽 모두 적용하지 않았습니다.</p>
+  </div>
+</section>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
