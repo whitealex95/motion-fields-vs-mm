@@ -31,7 +31,7 @@
   .vhud { position: absolute; top: 40px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5; color: #f3efe6;
     white-space: pre; text-shadow: 0 1px 2px #000; pointer-events: none; }
   .vhud.mm { left: 14px; } .vhud.mf { left: calc(50% + 14px); }
-  .flash { position: absolute; top: 10px; font-weight: 700; color: #fff; background: var(--mm); border-radius: 6px; padding: 3px 9px; opacity: 0; transition: opacity .25s; pointer-events: none; left: 210px; }
+  .flash { position: absolute; top: 10px; font-weight: 700; color: #fff; background: var(--mm); border-radius: 6px; padding: 3px 9px; opacity: 0; transition: opacity .25s; pointer-events: none; right: calc(50% + 12px); }
   #divider { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: #000; pointer-events: none; }
   #cmd { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 7px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; align-items: center; }
   #cmd b { color: var(--ink); }
@@ -67,7 +67,15 @@
   .rungbar label { color: var(--mf); font-size: 12.5px; font-weight: 700; }
   .rungbar select { max-width: 100%; }
   .rungdesc { font-size: 12.5px; color: #cfcbc2; background: #1f2a28; border-radius: 6px; padding: 6px 9px; margin-bottom: 8px; line-height: 1.5; }
-  .flash.flashR { left: calc(50% + 230px); background: var(--mf); color: #10201e; }
+  .tlegend { position: absolute; bottom: 10px; font-size: 12px; color: #e9e6df; background: #000b; border-radius: 6px; padding: 5px 9px; line-height: 1.55; max-width: calc(50% - 28px); pointer-events: none; }
+  .tlegend.mm { left: 12px; } .tlegend.mf { left: calc(50% + 12px); }
+  .tlegend b { color: #fff; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px -1px 0; }
+  .sw.red { background: #ff5a36; } .sw.teal { background: #4fc7b8; } .sw.gray { background: #9a968c; } .sw.white { background: #fff; }
+  .targetbox { font-size: 12.5px; background: #20231f; border: 1px solid #3a3d36; border-radius: 6px; padding: 6px 9px; margin: 0 0 8px; line-height: 1.55; color: #d8d3c8; }
+  .targetbox b { color: #fff; } .targetbox code { color: #cfe9e4; }
+  .targetbox.mm code { color: #f6d2bd; }
+  .flash.flashR { right: 12px; background: var(--mf); color: #10201e; }
   .fairgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; font-size: 13px; color: #cfcbc2; line-height: 1.55; }
   .fairgrid ul { margin: 4px 0; padding-left: 18px; } .fairgrid li { margin: 3px 0; }
   .fairgrid b.ok { color: #8fd18a; } .fairgrid b.inh { color: var(--warn); }
@@ -143,6 +151,7 @@
   <div class="vlabel mm">Motion Matching</div><div class="vlabel mf" id="vlabelR">Motion Fields</div>
   <div class="flash" id="flash">JUMP</div><div class="flash flashR" id="flashR">JUMP</div>
   <div class="vhud mm" id="hudMM"></div><div class="vhud mf" id="hudMF"></div>
+  <div class="tlegend mm" id="legL"></div><div class="tlegend mf" id="legR"></div>
   <div id="divider"></div>
 </div>
 
@@ -154,6 +163,7 @@
 <section id="inspect">
   <div class="panel mm">
     <h3>Motion Matching: 전환 = 점프</h3>
+    <div class="targetbox mm"><b>추종 목표</b>: spring/damper 3점 궤적 τ̂ (+0.33/0.66/1.0초 위치·방향, 화면의 빨간 점)<br><code>k* = argmin ‖x̂ − x_k‖² = ‖φ(i)−φ(k)‖² + ‖τ̂ − τ(k)‖²</code></div>
     <div class="sub">N프레임마다 DB 전체를 검색해서 비용이 더 낮은 프레임이 있으면 <b>그 프레임으로 점프</b>합니다. 생긴 포즈 차이는 inertialization 오프셋으로 가리고, 오프셋은 수 프레임에 걸쳐 0으로 줄어듭니다.</div>
     <div class="stats" id="mmStats"></div>
     <div class="cap"><span>DB 타임라인: 재생 위치 · 최근 점프 · 마지막 검색 후보</span><i>● 재생 위치 ○ 후보(순위) ⌒ 점프</i></div>
@@ -175,6 +185,7 @@
   <div class="panel mf">
     <div class="rungbar"><label>MF → MM 사다리 단계</label><select id="sRung"></select></div>
     <div class="rungdesc" id="rungDesc"></div>
+    <div class="targetbox" id="targetR"></div>
     <h3 id="titleR">Motion Fields: 전환 = 흐름</h3>
     <div class="sub" id="subR">매 프레임 현재 상태의 k=15 이웃을 찾고, 15개 후보 action(이웃 가중치 재분배) 각각에 대해 <b>R + γV(다음 상태)</b>를 계산해서 최댓값을 고릅니다. 점프가 없고, 이웃들의 velocity를 섞어 적분하므로 출처 클립이 <b>조금씩</b> 바뀝니다.</div>
     <div class="stats" id="mfStats"></div>
@@ -208,6 +219,7 @@
   <h3 style="color:var(--ink);margin:2px 0 6px">MF → MM 사다리: 단계별로 무엇이 달라지나</h3>
   <div class="sub">greedy.html의 단계를 MF에 하나씩 누적한 컨트롤러들입니다. <b>행을 누르면</b> 오른쪽 화면이 그 단계로 바뀌고 둘 다 같은 시작점에서 다시 시작합니다. 왼쪽은 항상 MM입니다. "4 · 후보를 DB 전체로"에서는 두 화면이 똑같이 움직입니다.</div>
   <div class="scroll"><table id="ladderTable" class="evt ladder"></table></div>
+  <div class="note"><b>추종 목표 열</b>: <span class="sw teal"></span>heading·속도 = 명령 방향 θ*와 명령 속도 v*(+ 이동 방향)를 reward로 쫓고 미래는 V가 반영합니다. <span class="sw red"></span>spring 3점 = MM과 같은 spring/damper가 만든 +0.33/0.66/1.0초 위치·방향 τ̂를 쫓습니다. <b>궤적 추종 오차</b>는 모든 행에서 MM의 τ̂ 기준으로 잰 공통 지표라서, heading·속도 행에게는 직접 최적화한 대상이 아닙니다.</div>
   <div class="note" id="ladderMeta"></div>
 </div></section>
 
@@ -237,6 +249,7 @@
   <div class="scroll"><table id="evalA" class="evt"></table></div>
   <div class="cap"><span>사전 계산: 출발·정지 응답, 이동 방향 응답, 정상상태 오차 (공통 목표 기준, 4개 시나리오 평균)</span><i>굵은 행 = 기본 설정</i></div>
   <div class="scroll"><table id="evalB" class="evt"></table></div>
+  <div class="note">추종 목표가 달라도 모든 지표는 같은 명령(방향·공통 목표 속도)과 같은 τ̂ 기준으로 잽니다. heading·속도 목표 MF에게 궤적 추종 오차는 "MM의 기준으로 재면 어떤가"를 보는 지표입니다.</div>
   <div class="note" id="evalMeta"></div>
   <div class="findings">
     <b>읽는 법 (seed 1, 20회 기준)</b>
@@ -281,6 +294,13 @@
       <li>캐릭터 포즈는 DB 프레임이 아니라 <b>이웃 velocity 블렌드의 적분</b>입니다. 고스트는 최근접 DB 프레임(drift 대상)이고, ③의 청록 선이 그 거리 d(m, m̄)입니다. 최근접 이웃이 거의 매 프레임 다른 프레임으로 바뀌기 때문에(초당 약 27번, MM의 재생 프레임은 2.3번), 고스트는 기본적으로 0.075초 평활해서 보여줍니다. 상단 "MF 고스트 평활"을 끄면 원래의 깜빡임이 보입니다.</li>
       <li>④의 청록 영역은 이웃 가중치를 클립별로 합한 혼합 비율입니다. 한 클립에서 다른 클립으로 <b>섞이면서</b> 넘어갑니다.</li>
       <li>MF 설정에서 one-hot + δ=1 + "선택한 이웃"으로 바꾸면(greedy.html 1·2단계) MF가 "매 프레임 kNN 안에서 점프하는 MM"으로 바뀝니다.</li>
+    </ul>
+  </div>
+  <div class="panel" style="grid-column: 1 / -1"><h3 style="color:var(--ink)">무엇을 추종하나 (목표의 종류)</h3>
+    <ul>
+      <li><span class="sw red"></span><b>spring 3점 궤적 τ̂</b>: 조이스틱 명령으로 spring/damper가 만든 +0.33 / 0.66 / 1.0초 뒤의 root 위치와 바라보는 방향입니다. <b>MM</b>(왼쪽), "MF · reward = MM 비용" 단계들, "kNN 안의 MM", "= MM", "MM + V"가 이것을 쫓습니다. 화면에 빨간 점과 막대로 그려집니다.</li>
+      <li><span class="sw teal"></span><b>heading θ* + 속도 v*</b>(+ 이동 방향): 명령 방향과 명령 속도 자체입니다. 기본 <b>MF</b>와 reward 민감도 변형들, 그리고 R+γV로 고르는 DB 재생형 단계(3·7·전역+V)가 이것을 쫓습니다. 화면에 청록 화살표(길이 ∝ v*)로 그려집니다. 이 목표에는 "몇 초 뒤 어디에 있어야 한다"가 없고, 미래는 V가 대신 반영합니다.</li>
+      <li><span class="sw gray"></span>회색 화살표 = 명령(조이스틱) 방향, <span class="sw white"></span>흰 화살표 = 현재 바라보는 방향입니다. 그래프 ①의 heading 오차와 공정 평가 지표는 목표 종류와 상관없이 같은 명령 기준으로 잽니다.</li>
     </ul>
   </div>
   <div class="panel" style="grid-column: 1 / -1"><h3 style="color:var(--ink)">고스트 종류</h3>

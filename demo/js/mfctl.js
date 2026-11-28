@@ -254,6 +254,7 @@ export class MFController {
   step(desiredDir, gait) {
     if (desiredDir) this.desiredYaw = Math.atan2(desiredDir[1], desiredDir[0]);
     const sBin = gait, sDes = this.speeds[sBin];
+    this.sDesCur = sDes;
     const theta = wrap(this.desiredYaw - this.rootYaw);
     const K = this.K;
     // 1) neighbourhood of the current state

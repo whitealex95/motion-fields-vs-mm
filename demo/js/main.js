@@ -8,7 +8,7 @@ import { MFController } from './mfctl.js';
 import { fk } from './fk.js';
 import * as VZ from './viz.js';
 import { SCENARIOS, TARGETS, randomStarts, runTrial, summarize, fmt, mmAgent } from './evaluate.js';
-import { RUNGS, makeRight } from './ladder.js';
+import { RUNGS, makeRight, rungTarget, targetText } from './ladder.js';
 import { rollout, clipContinuation } from './predict.js';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -123,11 +123,15 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   ringR.position.z = 0.01; W.mf.scene.add(ringR);
   let R = makeRight(RUNGS[0], { mmMeta, A, mf });          // right-hand controller (ladder rung)
   // MF gizmo: desired heading (teal) + current heading (white)
+  // arrows: teal = heading/speed target (only for 'task' targets, length ∝ v*), gray = raw command direction,
+  // white = current facing. Red spheres = spring 3-point target (only where the controller actually uses it).
   const arrDes = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.9, 0x4fc7b8, 0.18, 0.1);
   const arrCur = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.7, 0xffffff, 0.14, 0.08);
-  W.mf.gizmo.add(arrDes, arrCur);
-  const arrDesMM = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.9, 0xff5a36, 0.18, 0.1);
-  W.mm.gizmo.add(arrDesMM);
+  const arrCmdR = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.8, 0x9a968c, 0.14, 0.08);
+  W.mf.gizmo.add(arrDes, arrCur, arrCmdR);
+  const arrDesMM = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.8, 0x9a968c, 0.14, 0.08);
+  const arrCurMM = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.7, 0xffffff, 0.14, 0.08);
+  W.mm.gizmo.add(arrDesMM, arrCurMM);
   const _yA = new THREE.Vector3(0, 1, 0), vP = new THREE.Vector3(), vC = new THREE.Vector3(), vM = new THREE.Vector3(), vD = new THREE.Vector3();
 
   // ---- camera orbit (shared by both views) ----
@@ -175,7 +179,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   // render-time interpolation of everything drawn from the 30 Hz sim (ghosts, arrows, trajectory gizmo)
   let visPrev = null, visCur = null;
   let ghostMode = 'now', predMM = null, predR = null, rollEvery = 3, rollMs = 0, stepCount = 0;
-  const snapshot = () => ({ mmRoot: [...mm.rootPos], rRoot: [...R.pos()], rYaw: R.yaw(),
+  const snapshot = () => ({ mmRoot: [...mm.rootPos], mmYaw: mm.rootYaw, rRoot: [...R.pos()], rYaw: R.yaw(), tR: R.target(),
     T: mm.Tpos.map((p) => [...p]), D: mm.Tdir.map((d) => [...d]), gMM: ghostMM, gMF: ghostMF, fMM: predMM, fR: predR,
     TR: (() => { const t = R.targets && R.targets(); return t && t.p ? { p: t.p.map((x) => [...x]), d: t.d.map((x) => [...x]) } : null; })() });
   // display-only smoothing of the MF ghost (its reference DB frame hops ~27x/s): same half-life as MM's
@@ -353,7 +357,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
 
   // ---- fairness controls: speed targets + MF reward variant ----
   $('sTarget').onchange = (e) => { targetMode = e.target.value; };
-  $('sVariant').innerHTML = mfMeta.variants.map((v) => `<option value="${v.name}">${v.label}</option>`).join('');
+  $('sVariant').innerHTML = mfMeta.variants.map((v) => `<option value="${v.name}">[${v.reward === 'mmcost' ? 'spring 3점' : 'heading·속도'}] ${v.label}</option>`).join('');
   $('sVariant').value = mf.variant.name;
   $('sVariant').onchange = async (e) => {
     const meta = mfMeta.variants.find((v) => v.name === e.target.value);
@@ -382,7 +386,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     const a = summarize(tMM), b = summarize(tMF);
     const rows = [['궤적 추종 오차 (m)', 'tErr', 3], ['heading 응답 (s)', 'heading', 2], ['이동 방향 응답 (s)', 'move', 2], ['정지 응답 (s)', 'stop', 2], ['출발 응답 (s)', 'start', 2],
       ['정상상태 heading 오차 (°)', 'hErr', 1], ['정상상태 이동 방향 오차 (°)', 'mErr', 1], ['정상상태 속도 오차 (m/s)', 'sErr', 2]];
-    $('batchTable').innerHTML = `<tr><th>지표 (평균±표준편차, 괄호 = 도달률)</th><th>Motion Matching</th><th>오른쪽: ${R.rung.step} ${R.rung.label}</th></tr>` +
+    $('batchTable').innerHTML = `<tr><th>지표 (평균±표준편차, 괄호 = 도달률)</th><th>Motion Matching<br><small>목표: spring 3점</small></th><th>오른쪽: ${R.rung.step} ${R.rung.label}<br><small>목표: ${targetText(R.target()).tag}</small></th></tr>` +
       rows.filter(([, k]) => a[k].total || b[k].total).map(([lbl, k, d]) => `<tr><td>${lbl}</td><td class="mm">${fmt(a[k], d)}</td><td class="mf">${fmt(b[k], d)}</td></tr>`).join('');
     $('batchStatus').textContent = `${sc.name} · ${N}회 · seed ${seed} · 목표 속도 ${targetMode === 'fair' ? '공정(1.1/2.5)' : 'MM 원본(2/5)'} · 오른쪽 ${R.rung.step} ${R.rung.label} (V: ${mf.variant.name})`;
     batchRunning = false; $('bBatch').disabled = false;
@@ -390,7 +394,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   $('bBatch').onclick = runBatch;
 
   // ---- MF -> MM ladder ----
-  $('sRung').innerHTML = RUNGS.map((r) => `<option value="${r.id}">${r.step} · ${r.label}</option>`).join('');
+  $('sRung').innerHTML = RUNGS.map((r) => `<option value="${r.id}">${r.step} · ${r.label} [${rungTarget(r, mfMeta.variants) === 'traj3' ? 'spring 3점' : 'heading·속도'}]</option>`).join('');
   async function setRung(id, noReset) {
     const rung = RUNGS.find((r) => r.id === id) || RUNGS[0];
     const vn = rung.variant || mfMeta.default_variant;          // each rung fixes its reward / value table
@@ -422,8 +426,9 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
       ['MM과 heading 차이 (°)', (r) => r.sim.heading, 1, null], ['MM과 같은 클립', (r) => r.sim.sameClip, 0, null],
       ['점프/s', (r) => r.jumpsPerSec, 1, null], ['평균 오프셋 (rad)', (r) => r.meanOffset, 2, null]];
     const best = cols.map(([, f, , m]) => m ? Math.min(...rows.map(f).filter((x) => isFinite(x))) : null);
-    $('ladderTable').innerHTML = '<tr><th>단계</th><th>컨트롤러</th>' + cols.map((c) => `<th>${c[0]}</th>`).join('') + '</tr>' +
-      rows.map((r) => `<tr data-id="${r.id}"><td>${r.step}</td><td>${r.label}</td>` + cols.map(([, f, d], k) => {
+    const tgt = (id) => { const rg = RUNGS.find((x) => x.id === id); if (!rg) return ''; const k = rungTarget(rg, mfMeta.variants); return k === 'traj3' ? '<span class="sw red"></span>spring 3점' : '<span class="sw teal"></span>heading·속도'; };
+    $('ladderTable').innerHTML = '<tr><th>단계</th><th>컨트롤러</th><th>추종 목표</th>' + cols.map((c) => `<th>${c[0]}</th>`).join('') + '</tr>' +
+      rows.map((r) => `<tr data-id="${r.id}"><td>${r.step}</td><td>${r.label}</td><td>${tgt(r.id)}</td>` + cols.map(([, f, d], k) => {
         const v = f(r);
         if (v === null || v === undefined) return '<td style="color:var(--faint)">—</td>';
         if (typeof v === 'object') return `<td>${fmt(v, d)}</td>`;
@@ -439,12 +444,18 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   if (evalData) {
     const sn = evalData.meta.scenarios, cfgs = evalData.configs;
     const cls = (c) => (c.group === 'MM' ? 'mm' : 'mf') + (c.id === 'mm_fair' || c.id === 'mf_fair' ? ' def' : '');
-    $('evalA').innerHTML = '<tr><th>설정</th>' + sn.map((s) => `<th>${s}</th>`).join('') + '</tr>' +
-      cfgs.map((c) => `<tr class="${cls(c)}"><td>${c.label}</td>` + sn.map((s) => `<td>${fmt(c.results[s].heading)}</td>`).join('') + '</tr>').join('');
+    const cfgTarget = (c) => {
+      const vname = c.id.startsWith('mf_') ? c.id.slice(3).replace(/_greedy$|_acc0$/, '') : null;
+      const v = vname ? mfMeta.variants.find((x) => x.name === vname) : null;
+      const traj = c.group === 'MM' || (v && v.reward === 'mmcost') || /mmcost|mmtraj/.test(c.id);
+      return traj ? '<span class="sw red"></span>spring 3점' : '<span class="sw teal"></span>heading·속도';
+    };
+    $('evalA').innerHTML = '<tr><th>설정</th><th>추종 목표</th>' + sn.map((s) => `<th>${s}</th>`).join('') + '</tr>' +
+      cfgs.map((c) => `<tr class="${cls(c)}"><td>${c.label}</td><td>${cfgTarget(c)}</td>` + sn.map((s) => `<td>${fmt(c.results[s].heading)}</td>`).join('') + '</tr>').join('');
     const avg = (c, k) => { const v = sn.map((s) => c.results[s][k]).filter((x) => x.total && isFinite(x.mean)); return v.length ? v.reduce((p, x) => p + x.mean, 0) / v.length : NaN; };
     const last = sn[sn.length - 1];
-    $('evalB').innerHTML = '<tr><th>설정</th><th>궤적 추종 오차 (m)</th><th>출발 응답 (s)</th><th>정지 응답 (s)</th><th>이동 방향 응답 (s)</th><th>heading 오차 (°)</th><th>이동 방향 오차 (°)</th><th>속도 오차 (m/s)</th></tr>' +
-      cfgs.map((c) => `<tr class="${cls(c)}"><td>${c.label}</td><td>${avg(c, 'tErr').toFixed(3)}</td><td>${fmt(c.results[last].start)}</td><td>${fmt(c.results[last].stop)}</td>` +
+    $('evalB').innerHTML = '<tr><th>설정</th><th>추종 목표</th><th>궤적 추종 오차 (m)</th><th>출발 응답 (s)</th><th>정지 응답 (s)</th><th>이동 방향 응답 (s)</th><th>heading 오차 (°)</th><th>이동 방향 오차 (°)</th><th>속도 오차 (m/s)</th></tr>' +
+      cfgs.map((c) => `<tr class="${cls(c)}"><td>${c.label}</td><td>${cfgTarget(c)}</td><td>${avg(c, 'tErr').toFixed(3)}</td><td>${fmt(c.results[last].start)}</td><td>${fmt(c.results[last].stop)}</td>` +
         `<td>${avg(c, 'move').toFixed(2)}</td><td>${avg(c, 'hErr').toFixed(1)}</td><td>${avg(c, 'mErr').toFixed(1)}</td><td>${avg(c, 'sErr').toFixed(2)}</td></tr>`).join('');
     $('evalMeta').textContent = `${evalData.meta.n}회 × ${sn.length} 시나리오 · seed ${evalData.meta.seed} · ${evalData.meta.date} · ${evalData.meta.note}`;
   } else $('evalMeta').textContent = 'eval.json 없음 (node tools/eval.mjs로 생성)';
@@ -511,13 +522,33 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     $(ids.log).innerHTML = c.events.slice(0, 14).map((e) => `<li>${e.t.toFixed(2)}s <b>${lbl(e.from)}</b> → <b>${lbl(e.to)}</b> · ${isFinite(e.curCost) ? e.curCost.toFixed(2) : '∞'} → ${e.newCost.toFixed(2)}</li>`).join('') || '<li>아직 점프 없음</li>';
   }
 
+  // ---- tracking-target labelling (legends, panel box, HUD) ----
+  let lastTargetKey = '';
+  function hudTarget() {
+    const t = R.target();
+    if (t.kind === 'task') return `[목표: heading·속도] θ*=${Math.round(t.thetaStar * DEG)}° v*=${(t.vStar || 0).toFixed(1)}`;
+    return t.kind === 'traj3' ? '[목표: spring 3점]' : '[목표 없음: passive]';
+  }
+  function updateTargetUI() {
+    const t = R.target(), tx = targetText(t), key = JSON.stringify([tx, R.rung.id]);
+    if (key === lastTargetKey) return; lastTargetKey = key;
+    $('legL').innerHTML = '<b>추종 목표: spring 3점 궤적 τ̂</b><br><span class="sw red"></span>τ̂ (+0.33/0.66/1.0초) <span class="sw gray"></span>명령 방향 <span class="sw white"></span>현재 facing';
+    $('legR').innerHTML = t.kind === 'traj3'
+      ? '<b>추종 목표: spring 3점 궤적 τ̂ (MM과 같은 식)</b><br><span class="sw red"></span>τ̂ (+0.33/0.66/1.0초) <span class="sw gray"></span>명령 방향 <span class="sw white"></span>현재 facing'
+      : t.kind === 'task'
+        ? `<b>추종 목표: ${tx.tag}</b><br><span class="sw teal"></span>θ* (길이 ∝ v*)${t.lm > 0 ? ' · 이동 방향도 θ*' : ''} <span class="sw white"></span>현재 facing · 3점 궤적 목표 없음`
+        : '<b>추종 목표 없음 (passive flow)</b><br><span class="sw gray"></span>명령 방향 <span class="sw white"></span>현재 facing';
+    $('targetR').innerHTML = `<b>추종 목표</b>: ${tx.short}<br><code>${tx.formula}</code>`;
+  }
+
   function drawInspectors() {
+    updateTargetUI();
     const ls = mm.lastSearch;
     $('mmStats').textContent =
       `재생 ${lbl(mm.animFrame)}   속도 ${mm.speed.toFixed(2)} m/s   heading 오차 ${H.eMM.at(-1).toFixed(0)}°\n` +
       `다음 검색 ${Math.max(0, mm.searchTimer * 1000).toFixed(0)} ms   오프셋 ‖o‖ ${mm.offsetNorm.toFixed(3)} rad   ` +
       (ls ? `마지막 결정(${ls.t.toFixed(2)}s): ${ls.jumped ? '점프 → ' + lbl(ls.to) : '유지'}` : '');
-    $('hudMM').textContent = `${lbl(mm.animFrame)}\n${mm.speed.toFixed(2)} m/s  err ${H.eMM.at(-1).toFixed(0)}°\n오프셋 ${mm.offsetNorm.toFixed(2)}`;
+    $('hudMM').textContent = `[목표: spring 3점]\n${lbl(mm.animFrame)}\n${mm.speed.toFixed(2)} m/s  err ${H.eMM.at(-1).toFixed(0)}°\n오프셋 ${mm.offsetNorm.toFixed(2)}`;
     drawMMSide(mm, { tl: 'mmTL', zoom: 'mmZoom', cost: 'mmCost', log: 'mmLog' }, VZ.MM_COLOR, 'mmFrames');
 
     if (R.kind === 'mm') {
@@ -526,7 +557,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
         `재생 ${lbl(c.animFrame)}   속도 ${c.speed.toFixed(2)} m/s   heading 오차 ${H.eMF.at(-1).toFixed(0)}°\n` +
         `다음 결정 ${Math.max(0, c.searchTimer * 1000).toFixed(0)} ms   오프셋 ‖o‖ ${c.offsetNorm.toFixed(3)} rad   ` +
         (l2 ? `마지막 결정(${l2.t.toFixed(2)}s): ${l2.jumped ? '점프 → ' + lbl(l2.to) : '유지'}` : '');
-      $('hudMF').textContent = `${R.rung.step} · ${lbl(c.animFrame)}\n${c.speed.toFixed(2)} m/s  err ${H.eMF.at(-1).toFixed(0)}°\n오프셋 ${c.offsetNorm.toFixed(2)}`;
+      $('hudMF').textContent = `${hudTarget()}\n${R.rung.step} · ${lbl(c.animFrame)}\n${c.speed.toFixed(2)} m/s  err ${H.eMF.at(-1).toFixed(0)}°\n오프셋 ${c.offsetNorm.toFixed(2)}`;
       drawMMSide(c, { tl: 'mfTL', zoom: 'mfZoom', cost: 'mfQ', log: 'mfLog' }, VZ.MF_COLOR, 'mfDom');
       const { ctx, w, h } = VZ.fitCanvas($('mfMix')); const cl = c.clipOf(c.animFrame);
       ctx.fillStyle = VZ.CLIP_COLORS[cl]; ctx.fillRect(0, 2, w, h - 4); ctx.fillStyle = '#111'; ctx.textAlign = 'left'; ctx.fillText(`${VZ.CLIP_SHORT[cl]} 100% (DB 프레임 재생)`, 4, h / 2);
@@ -537,7 +568,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     $('mfStats').textContent =
       `최근접 ${lbl(d.nearestG)} (d=${d.nearestD.toFixed(3)})   속도 ${mf.speed.toFixed(2)} m/s   heading 오차 ${H.eMF.at(-1).toFixed(0)}°\n` +
       `θc ${(d.theta * DEG).toFixed(0)}°   선택 ${d.chosen >= 0 ? `a(j=${d.chosen}: ${lbl(d.nbG[d.chosen])})` : 'passive a=w'}   R ${chosen.R.toFixed(3)}  γV ${chosen.gV.toFixed(2)}  Q ${chosen.Q.toFixed(2)}   [V: ${mf.variant.name}]`;
-    $('hudMF').textContent = `${R.rung.step} · 최근접 ${lbl(d.nearestG)}\n${mf.speed.toFixed(2)} m/s  err ${H.eMF.at(-1).toFixed(0)}°\ndrift ${d.nearestD.toFixed(2)}`;
+    $('hudMF').textContent = `${hudTarget()}\n${R.rung.step} · 최근접 ${lbl(d.nearestG)}\n${mf.speed.toFixed(2)} m/s  err ${H.eMF.at(-1).toFixed(0)}°\ndrift ${d.nearestD.toFixed(2)}`;
     // MF timeline
     const aW = d.chosenA;
     { const { ctx, w, h } = VZ.fitCanvas($('mfTL')); const geo = VZ.timelineGeom(w, h, starts, stops, SC); VZ.drawTimelineBase(ctx, w, h, geo);
@@ -587,7 +618,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     let y = 6; const pw = w - L - RM;
     VZ.drawSeries(ctx, L, y, pw, ph[0], [{ t: H.t, v: H.mMM, color: VZ.MM_COLOR, dash: [2, 3], width: 1.1 }, { t: H.t, v: H.mMF, color: VZ.MF_COLOR, dash: [2, 3], width: 1.1 },
       { t: H.t, v: H.eMM, color: VZ.MM_COLOR }, { t: H.t, v: H.eMF, color: VZ.MF_COLOR }],
-      { tMin, tMax, yMin: 0, yMax: 180, unit: '°', title: '① |heading 오차| (실선) · |이동 방향 오차| (점선, 이동 중일 때만)', marks: H.marks });
+      { tMin, tMax, yMin: 0, yMax: 180, unit: '°', title: '① |heading 오차| (실선) · |이동 방향 오차| (점선) — 공통 평가 지표, 명령 방향 기준', marks: H.marks });
     y += ph[0] + gap;
     VZ.drawSeries(ctx, L, y, pw, ph[1], [{ t: H.t, v: H.tgMM, color: VZ.MM_COLOR, dash: [4, 4], width: 1 }, { t: H.t, v: H.tgMF, color: VZ.MF_COLOR, dash: [4, 4], width: 1 },
       { t: H.t, v: H.sMM, color: VZ.MM_COLOR }, { t: H.t, v: H.sMF, color: VZ.MF_COLOR }],
@@ -671,8 +702,16 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
       vP.set(p[0], p[1], 0.05); vC.set(p[0] + 0.3 * dir[0], p[1] + 0.3 * dir[1], 0.05);
       vM.addVectors(vP, vC).multiplyScalar(0.5); gizKR[k].position.copy(vM); vD.subVectors(vC, vP).normalize(); gizKR[k].quaternion.setFromUnitVectors(_yA, vD); gizKR[k].scale.set(1, vP.distanceTo(vC), 1);
     }
-    const mr = L2(vp.mmRoot, vc.mmRoot); arrDesMM.position.set(mr[0], mr[1], 0.04); arrDesMM.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
-    const rp = L2(vp.rRoot, vc.rRoot), ry = vp.rYaw + wrap(vc.rYaw - vp.rYaw) * a; arrDes.position.set(rp[0], rp[1], 0.04); arrDes.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
+    const mr = L2(vp.mmRoot, vc.mmRoot), my = vp.mmYaw + wrap(vc.mmYaw - vp.mmYaw) * a;
+    arrDesMM.position.set(mr[0], mr[1], 0.04); arrDesMM.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
+    arrCurMM.position.set(mr[0], mr[1], 0.06); arrCurMM.setDirection(new THREE.Vector3(Math.cos(my), Math.sin(my), 0));
+    const rp = L2(vp.rRoot, vc.rRoot), ry = vp.rYaw + wrap(vc.rYaw - vp.rYaw) * a, tR = vc.tR || { kind: 'none' };
+    arrDes.visible = tR.kind === 'task'; arrCmdR.visible = tR.kind !== 'task';
+    if (tR.kind === 'task') {
+      arrDes.position.set(rp[0], rp[1], 0.045); arrDes.setDirection(new THREE.Vector3(Math.cos(tR.thetaStar), Math.sin(tR.thetaStar), 0));
+      const len = 0.35 + 0.3 * (tR.vStar || 0); arrDes.setLength(len, Math.min(0.2, len * 0.4), 0.11);
+    }
+    arrCmdR.position.set(rp[0], rp[1], 0.04); arrCmdR.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
     arrCur.position.set(rp[0], rp[1], 0.06); arrCur.setDirection(new THREE.Vector3(Math.cos(ry), Math.sin(ry), 0));
     // jump ring / flash (sim-time based so slow motion shows them longer)
     if (ringT >= 0 && ringT < 0.6) { ring.visible = true; ring.position.x = qMM[0]; ring.position.y = qMM[1]; ring.scale.setScalar(1 + ringT * 2.5); ring.material.opacity = 0.9 * (1 - ringT / 0.6); } else ring.visible = false;

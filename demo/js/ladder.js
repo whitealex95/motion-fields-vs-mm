@@ -95,6 +95,27 @@ export const RUNGS = [
     desc: '위에 greedy.html 4단계의 포즈 벌점 −λ‖φ(i)−φ(j)‖²를 더합니다. 점프 크기를 MM 수준으로 줄이면서 V의 이점이 남는지 봅니다.' },
 ];
 
+// What a controller is trying to follow ("tracking target"):
+//   'task'  : heading θ* (= command direction) + speed v* (+ movement direction if λ_m > 0), scored by R(+γV)
+//   'traj3' : MM's spring/damper 3-point future trajectory τ̂ (+0.33/0.66/1.0 s positions + facings)
+//   'none'  : passive flow (no objective)
+export function rungTarget(rung, variants) {
+  const v = rung.variant ? variants.find((x) => x.name === rung.variant) : null;
+  if (rung.kind === 'mm') return (rung.h.score === 'traj' || (v && v.reward === 'mmcost')) ? 'traj3' : 'task';
+  return v && v.reward === 'mmcost' ? 'traj3' : 'task';
+}
+export function targetText(t) {
+  if (!t || t.kind === 'none') return { tag: '없음', short: '목표 없음 (passive flow)', formula: 'a = w (similarity weight 그대로)' };
+  if (t.kind === 'traj3') {
+    const f = t.mmCost ? 'MM 비용 ‖x̂ − x_j‖² = ‖φ(i)−φ(j)‖² + ‖τ̂ − τ(j)‖²'
+      : `R = −(${t.pose ? 'Σ a_l‖φ̄ − φ_l‖² + ' : ''}‖τ̂ − Σ a_l τ_l‖²)`;
+    return { tag: 'spring 3점', short: 'MM과 같은 spring 3점 궤적 τ̂ (+0.33/0.66/1.0초 위치·방향)' + (t.V ? ' + 장기 가치 V' : ''), formula: f + (t.V ? ' + γV' : '') };
+  }
+  const lm = t.lm > 0;
+  return { tag: lm ? 'heading·속도·이동방향' : 'heading·속도', short: `heading θ* + 속도 v*${lm ? ' + 이동 방향' : ''} (명령 방향·명령 속도)` + (t.V ? ' + 장기 가치 V' : ''),
+    formula: `R = −(|θ* − ψ'| + ${t.ls}|v − v*|${lm ? ` + ${t.lm}|θ* − θ_move|` : ''})` + (t.V ? ' + γV' : '') };
+}
+
 // uniform wrapper for the right-hand controller (also an agent for evaluate.runTrial)
 export function makeRight(rung, { mmMeta, A, mf }) {
   if (rung.kind === 'mf') {
@@ -108,7 +129,10 @@ export function makeRight(rung, { mmMeta, A, mf }) {
       qpos: () => mf.qpos(), ghost: () => mf.ghostQpos(mf.diag ? mf.diag.nearestG : 30),
       cont: () => (mf.diag ? mf.diag.nearestD : 0), mix: onehot, dom: () => (mf.diag ? mf.diag.dominantG : 30),
       clip: () => A.clip_id[mf.diag ? mf.diag.nearestG : 30], jumped: () => false,
-      targets: () => (mf.Tpos ? { p: mf.Tpos, d: mf.Tdir } : null),
+      target: () => (mf.policy === 'passive' ? { kind: 'none' }
+        : mf.rewardKind === 'mmcost' ? { kind: 'traj3', pose: (mf.poseW ?? 1) > 0, V: mf.policy === 'value' }
+          : { kind: 'task', ls: mf.lambdaS, lm: mf.lambdaM, V: mf.policy === 'value', thetaStar: mf.desiredYaw, vStar: mf.sDesCur ?? 0 }),
+      targets: () => (mf.rewardKind === 'mmcost' && mf.policy !== 'passive' && mf.Tpos ? { p: mf.Tpos, d: mf.Tdir } : null),
       predictRollout: (cmd) => rollout(mf.cloneForRollout(), (c) => c.step(cmd.dir, cmd.gait)),
       predictCont: () => clipContinuation(A, mf.diag ? mf.diag.dominantG : 30, mf.rootPos, mf.rootYaw),
     };
@@ -122,7 +146,10 @@ export function makeRight(rung, { mmMeta, A, mf }) {
     qpos: () => h.qpos(true), ghost: () => h.qpos(false),
     cont: () => h.offsetNorm, mix: () => { const m = new Array(A.starts.length).fill(0); m[h.clipOf(h.animFrame)] = 1; return m; }, dom: () => h.animFrame,
     clip: () => h.clipOf(h.animFrame), jumped: () => h.justJumped,
-    targets: () => ({ p: h.Tpos, d: h.Tdir }),
+    target: () => (h.score === 'traj' ? { kind: 'traj3', mmCost: true, V: false }
+      : mf.rewardKind === 'mmcost' ? { kind: 'traj3', mmCost: true, V: true }
+        : { kind: 'task', ls: mf.lambdaS, lm: mf.lambdaM, V: true, thetaStar: Math.atan2(h.desiredDir[1], h.desiredDir[0]), vStar: h.sDes }),
+    targets: () => ((h.score === 'traj' || mf.rewardKind === 'mmcost') ? { p: h.Tpos, d: h.Tdir } : null),
     predictRollout: (cmd) => rollout(h.cloneForRollout(), (c) => { c.setTask(cmd.gait); const s = mf.speeds[cmd.gait]; return c.step(cmd.dir && s > 0 ? [cmd.dir[0] * s, cmd.dir[1] * s, 0] : [0, 0, 0], [0, 0, 0]); }),
     predictCont: () => clipContinuation(A, h.animFrame, h.rootPos, h.rootYaw),
   };
