@@ -108,6 +108,7 @@ export function makeRight(rung, { mmMeta, A, mf }) {
       qpos: () => mf.qpos(), ghost: () => mf.ghostQpos(mf.diag ? mf.diag.nearestG : 30),
       cont: () => (mf.diag ? mf.diag.nearestD : 0), mix: onehot, dom: () => (mf.diag ? mf.diag.dominantG : 30),
       clip: () => A.clip_id[mf.diag ? mf.diag.nearestG : 30], jumped: () => false,
+      targets: () => (mf.Tpos ? { p: mf.Tpos, d: mf.Tdir } : null),
       predictRollout: (cmd) => rollout(mf.cloneForRollout(), (c) => c.step(cmd.dir, cmd.gait)),
       predictCont: () => clipContinuation(A, mf.diag ? mf.diag.dominantG : 30, mf.rootPos, mf.rootYaw),
     };
@@ -121,6 +122,7 @@ export function makeRight(rung, { mmMeta, A, mf }) {
     qpos: () => h.qpos(true), ghost: () => h.qpos(false),
     cont: () => h.offsetNorm, mix: () => { const m = new Array(A.starts.length).fill(0); m[h.clipOf(h.animFrame)] = 1; return m; }, dom: () => h.animFrame,
     clip: () => h.clipOf(h.animFrame), jumped: () => h.justJumped,
+    targets: () => ({ p: h.Tpos, d: h.Tdir }),
     predictRollout: (cmd) => rollout(h.cloneForRollout(), (c) => { c.setTask(cmd.gait); const s = mf.speeds[cmd.gait]; return c.step(cmd.dir && s > 0 ? [cmd.dir[0] * s, cmd.dir[1] * s, 0] : [0, 0, 0], [0, 0, 0]); }),
     predictCont: () => clipContinuation(A, h.animFrame, h.rootPos, h.rootYaw),
   };

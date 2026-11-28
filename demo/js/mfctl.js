@@ -4,6 +4,8 @@
 // score R + gamma V(next) with the value table precomputed by tools/build_mf.py -> apply the best.
 // Feature code must match build_mf.py; boot() checks parity against mf.json.
 
+import { trajPos } from './mmctl.js';
+
 const FPS = 30;
 const VD = 38;                          // velocity layout: 29 dof | 3 plp | 3 plr(log) | 2 root xy (local) | 1 yaw
 const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
@@ -47,6 +49,7 @@ export class MFController {
     // MM feature database + spring constants (for the "MM cost" reward variant)
     this.X = A.X; this.Xo = A.Xoffset; this.Xs = A.Xscale;
     this.HOR = mmMeta.horizons.map((h) => h / mmMeta.fps);
+    this.ROT_HLs = mmMeta.rot_halflife; this.springMode = 'mm';
     this.YV = (4 * 0.69314718056 / (mmMeta.vel_halflife + 1e-5)) / 2; this.YR = (4 * 0.69314718056 / (mmMeta.rot_halflife + 1e-5)) / 2;
     this.searchClips = Array.from(A.search_clips);
     // settings (UI)
@@ -112,18 +115,23 @@ export class MFController {
   }
 
   plr(g) { const o = g * 4, a = this.A.pelvLocalRot; return [a[o], a[o + 1], a[o + 2], a[o + 3]]; }
-  // MM's desired-trajectory features τ̂ (normalised), root frame, spring acceleration state = 0 (as in build_mf.py)
-  springTau(vx, vy, om, theta, s) {
+  // MM's desired-trajectory features τ̂ in the root frame: raw (positions m, directions) or normalised.
+  // (ax, ay) = spring acceleration state in the root frame; build_mf.py learned V with it = 0.
+  springRaw(vx, vy, om, theta, s, ax = 0, ay = 0) {
     const out = new Float64Array(12), dvx = s * Math.cos(theta), dvy = s * Math.sin(theta), YV = this.YV, YR = this.YR;
     this.HOR.forEach((t, k) => {
       const e = Math.exp(-YV * t);
-      [[vx, dvx], [vy, dvy]].forEach(([v, dv], ax) => {
-        const j0 = v - dv, j1 = j0 * YV;
-        out[2 * k + ax] = e * ((-j1) / (YV * YV) + (-j0 - j1 * t) / YV) + j1 / (YV * YV) + j0 / YV + dv * t;
+      [[vx, dvx, ax], [vy, dvy, ay]].forEach(([v, dv, a], i) => {
+        const j0 = v - dv, j1 = a + j0 * YV;
+        out[2 * k + i] = e * ((-j1) / (YV * YV) + (-j0 - j1 * t) / YV) + j1 / (YV * YV) + j0 / YV + dv * t;
       });
       const er = Math.exp(-YR * t), j0r = -theta, j1r = om + j0r * YR, yaw = theta + er * (j0r + j1r * t);
       out[6 + 2 * k] = Math.cos(yaw); out[7 + 2 * k] = Math.sin(yaw);
     });
+    return out;
+  }
+  springTau(vx, vy, om, theta, s, ax = 0, ay = 0) {
+    const out = this.springRaw(vx, vy, om, theta, s, ax, ay);
     for (let i = 0; i < 12; i++) out[i] = (out[i] - this.Xo[15 + i]) / this.Xs[15 + i];
     return out;
   }
@@ -132,7 +140,7 @@ export class MFController {
     const c = Object.create(this);
     c.stamp = new Int32Array(this.n); c.stampId = 1;
     c.dof = this.dof.slice(); c.plp = this.plp.slice(); c.plrq = this.plrq.slice(); c.rootPos = this.rootPos.slice();
-    c.v = Float32Array.from(this.v); c.velWorld = this.velWorld.slice(); c.diag = this.diag;
+    c.v = Float32Array.from(this.v); c.velWorld = this.velWorld.slice(); c.diag = this.diag; c.sAcc = this.sAcc.slice();
     return c;
   }
   clipOf(g) { return this.A.clip_id[g]; }
@@ -158,7 +166,7 @@ export class MFController {
     this.v = Float32Array.from(this.vel.subarray(g * VD, g * VD + VD));
     this.desiredYaw = this.rootYaw;
     this.diag = null;
-    this.speed = 0; this.velWorld = [0, 0];
+    this.speed = 0; this.velWorld = [0, 0]; this.sAcc = [0, 0]; this.Tpos = null; this.Tdir = null;
   }
 
   // k-NN of a feature vector over all DB states (exact) -> {idx (valid ids), d2}
@@ -260,8 +268,15 @@ export class MFController {
       const X = this.X, phi = new Float64Array(15);
       nbG.forEach((g, l) => { for (let i = 0; i < 15; i++) phi[i] += w[l] * X[g * 27 + i]; });
       poseD = nbG.map((g) => { let d = 0; for (let i = 0; i < 15; i++) { const e = phi[i] - X[g * 27 + i]; d += e * e; } return d; });
-      tauHat = this.springTau(this.v[35] * FPS, this.v[36] * FPS, this.v[37] * FPS, theta, sDes);
-    }
+      // spring acceleration: MM's bookkeeping (springMode 'mm') or 0 as during value iteration ('zero')
+      const cy = Math.cos(this.rootYaw), sy = Math.sin(this.rootYaw);
+      const al = this.springMode === 'zero' ? [0, 0] : [cy * this.sAcc[0] + sy * this.sAcc[1], -sy * this.sAcc[0] + cy * this.sAcc[1]];
+      const raw = this.springRaw(this.v[35] * FPS, this.v[36] * FPS, this.v[37] * FPS, theta, sDes, al[0], al[1]);
+      tauHat = raw.map((x, i) => (x - this.Xo[15 + i]) / this.Xs[15 + i]);
+      // world-space 3-point target for drawing (same as MM's red gizmo)
+      this.Tpos = [0, 1, 2].map((k) => [this.rootPos[0] + cy * raw[2 * k] - sy * raw[2 * k + 1], this.rootPos[1] + sy * raw[2 * k] + cy * raw[2 * k + 1], 0]);
+      this.Tdir = [0, 1, 2].map((k) => [cy * raw[6 + 2 * k] - sy * raw[7 + 2 * k], sy * raw[6 + 2 * k] + cy * raw[7 + 2 * k], 0]);
+    } else { this.Tpos = null; this.Tdir = null; }
     // 2) actions
     let acts = [];
     if (this.policy === 'passive') acts.push({ a: Array.from(w), j: -1 });
@@ -303,6 +318,9 @@ export class MFController {
     // 4) apply
     const vp = it.vp;
     const c = Math.cos(this.rootYaw), s = Math.sin(this.rootYaw);
+    // advance the spring's acceleration state exactly like MMController.step (it also uses ROT_HL here)
+    const dvW = [Math.cos(this.desiredYaw) * sDes, Math.sin(this.desiredYaw) * sDes, 0];
+    this.sAcc = trajPos([this.rootPos[0], this.rootPos[1], 0], [this.velWorld[0], this.velWorld[1], 0], [this.sAcc[0], this.sAcc[1], 0], dvW, this.ROT_HLs, 1 / FPS)[2].slice(0, 2);
     this.velWorld = [(c * vp[35] - s * vp[36]) * FPS, (s * vp[35] + c * vp[36]) * FPS];
     this.rootPos = [this.rootPos[0] + c * vp[35] - s * vp[36], this.rootPos[1] + s * vp[35] + c * vp[36], 0];
     this.rootYaw = wrap(this.rootYaw + vp[37]);

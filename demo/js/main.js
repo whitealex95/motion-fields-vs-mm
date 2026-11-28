@@ -114,6 +114,9 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   const red = new THREE.MeshBasicMaterial({ color: 0xff5a36 });
   const gizS = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 10), red); W.mm.gizmo.add(m); return m; });
   const gizK = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), red); W.mm.gizmo.add(m); return m; });
+  // the same spring/damper 3-point target on the right (MF with MM-cost reward, or DB-playback rungs)
+  const gizSR = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 10), red); W.mf.gizmo.add(m); return m; });
+  const gizKR = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), red); W.mf.gizmo.add(m); return m; });
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 48), new THREE.MeshBasicMaterial({ color: VZ.MM_COLOR, transparent: true, opacity: 0, depthWrite: false }));
   ring.position.z = 0.01; W.mm.scene.add(ring);
   const ringR = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 48), new THREE.MeshBasicMaterial({ color: VZ.MF_COLOR, transparent: true, opacity: 0, depthWrite: false }));
@@ -173,7 +176,8 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   let visPrev = null, visCur = null;
   let ghostMode = 'now', predMM = null, predR = null, rollEvery = 3, rollMs = 0, stepCount = 0;
   const snapshot = () => ({ mmRoot: [...mm.rootPos], rRoot: [...R.pos()], rYaw: R.yaw(),
-    T: mm.Tpos.map((p) => [...p]), D: mm.Tdir.map((d) => [...d]), gMM: ghostMM, gMF: ghostMF, fMM: predMM, fR: predR });
+    T: mm.Tpos.map((p) => [...p]), D: mm.Tdir.map((d) => [...d]), gMM: ghostMM, gMF: ghostMF, fMM: predMM, fR: predR,
+    TR: (() => { const t = R.targets && R.targets(); return t && t.p ? { p: t.p.map((x) => [...x]), d: t.d.map((x) => [...x]) } : null; })() });
   // display-only smoothing of the MF ghost (its reference DB frame hops ~27x/s): same half-life as MM's
   // inertialization, applied in the character's root frame so the ghost does not lag behind the body
   const GHOST_A = 1 - Math.pow(2, -DT / 0.075), ZAX = new THREE.Vector3(0, 0, 1);
@@ -397,7 +401,8 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     const isMF = rung.kind === 'mf';
     $('vlabelR').textContent = `${rung.step} · ${rung.label}`;
     $('rungDesc').innerHTML = rung.desc + (isMF ? '' : ' <span style="color:var(--faint)">(MF 설정 중 reward/V 변형만 적용됩니다)</span>');
-    $('titleR').textContent = isMF ? (rung.id === 'mf' ? 'Motion Fields: 전환 = 흐름' : 'MF (snap): 매 프레임 이웃 하나로 이동') : '사다리 컨트롤러: 전환 = 점프 (DB 재생)';
+    $('titleR').textContent = !isMF ? '사다리 컨트롤러: 전환 = 점프 (DB 재생)' : rung.id === 'snap' ? 'MF (snap): 매 프레임 이웃 하나로 이동'
+      : rung.variant && rung.variant.startsWith('mm') ? 'Motion Fields (reward = MM 비용): 전환 = 흐름' : 'Motion Fields: 전환 = 흐름';
     $('subR').innerHTML = isMF
       ? '매 프레임 현재 상태의 k=15 이웃을 찾고, 15개 후보 action 각각에 대해 <b>R + γV(다음 상태)</b>를 계산해서 최댓값을 고릅니다.'
       : `상태가 DB 프레임이고 MM처럼 재생합니다. ${rung.h.SEARCH_TIME < 0.05 ? '매 프레임' : '0.15초마다'} <b>${rung.h.cand === 'knn' ? 'kNN 15개' : 'DB 전체'}</b> 후보를 <b>${rung.h.score === 'traj' ? 'MM 궤적 비용' : 'R + γV' + (rung.h.lambdaPose ? ' − 포즈 벌점' : '')}</b>으로 비교해 점프합니다.`;
@@ -659,6 +664,13 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
       vP.set(p[0], p[1], 0.05); vC.set(p[0] + 0.3 * dir[0], p[1] + 0.3 * dir[1], 0.05);
       vM.addVectors(vP, vC).multiplyScalar(0.5); gizK[k].position.copy(vM); vD.subVectors(vC, vP).normalize(); gizK[k].quaternion.setFromUnitVectors(_yA, vD); gizK[k].scale.set(1, vP.distanceTo(vC), 1);
     }
+    for (let k = 0; k < 3; k++) {
+      const tr = vc.TR, tp = vp.TR || vc.TR, on = !!tr;
+      gizSR[k].visible = gizKR[k].visible = on; if (!on) continue;
+      const p = L2(tp.p[k], tr.p[k]), dir = L2(tp.d[k], tr.d[k]); gizSR[k].position.set(p[0], p[1], 0.05);
+      vP.set(p[0], p[1], 0.05); vC.set(p[0] + 0.3 * dir[0], p[1] + 0.3 * dir[1], 0.05);
+      vM.addVectors(vP, vC).multiplyScalar(0.5); gizKR[k].position.copy(vM); vD.subVectors(vC, vP).normalize(); gizKR[k].quaternion.setFromUnitVectors(_yA, vD); gizKR[k].scale.set(1, vP.distanceTo(vC), 1);
+    }
     const mr = L2(vp.mmRoot, vc.mmRoot); arrDesMM.position.set(mr[0], mr[1], 0.04); arrDesMM.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
     const rp = L2(vp.rRoot, vc.rRoot), ry = vp.rYaw + wrap(vc.rYaw - vp.rYaw) * a; arrDes.position.set(rp[0], rp[1], 0.04); arrDes.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
     arrCur.position.set(rp[0], rp[1], 0.06); arrCur.setDirection(new THREE.Vector3(Math.cos(ry), Math.sin(ry), 0));
@@ -686,13 +698,15 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   // URL options: ?scenario=0..3 starts a scenario; &speed=0.25 sets the time scale
   const qs = new URLSearchParams(location.search);
   if (qs.has('speed')) { timeScale = +qs.get('speed') || 1; $('sSpeed').value = String(timeScale); }
-  if (qs.has('ghost')) { ghostMode = qs.get('ghost'); $('sGhostMode').value = ghostMode; applyToggles(); }
-  if (qs.has('rung')) setRung(qs.get('rung'));
-  if (qs.has('scenario')) { $('sScen').value = qs.get('scenario'); startScenario(+qs.get('scenario')); }
-  // ?ff=N fast-forwards N steps (e.g. to inspect a moment of a scenario); &pause pauses afterwards
-  if (qs.has('ff')) { for (let i = 0; i < (+qs.get('ff') || 0); i++) simStep(); }
-  if (qs.has('pause') && playing) togglePlay();
-  if (qs.has('batch')) runBatch();                       // ?batch runs the random-20 evaluation on load
+  (async () => {                         // URL options run in order (setRung may load a value table first)
+    if (qs.has('ghost')) { ghostMode = qs.get('ghost'); $('sGhostMode').value = ghostMode; applyToggles(); }
+    if (qs.has('rung')) await setRung(qs.get('rung'));
+    if (qs.has('scenario')) { $('sScen').value = qs.get('scenario'); startScenario(+qs.get('scenario')); }
+    // ?ff=N fast-forwards N steps (e.g. to inspect a moment of a scenario); &pause pauses afterwards
+    if (qs.has('ff')) { for (let i = 0; i < (+qs.get('ff') || 0); i++) simStep(); }
+    if (qs.has('pause') && playing) togglePlay();
+    if (qs.has('batch')) runBatch();                       // ?batch runs the random-20 evaluation on load
+  })();
 }
 
 boot().catch((e) => { $('bootMsg').textContent = '오류: ' + e.message; console.error(e); });
