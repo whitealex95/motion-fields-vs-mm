@@ -19,7 +19,7 @@ function decayRot(x, v, hl, dt) {
   const q = quat.fromScaledAngleAxis([e * (j0[0] + j1[0] * dt), e * (j0[1] + j1[1] * dt), e * (j0[2] + j1[2] * dt)]);
   return [q, [e * (v[0] - j1[0] * y * dt), e * (v[1] - j1[1] * y * dt), e * (v[2] - j1[2] * y * dt)]];
 }
-function trajPos(pos, vel, acc, dvel, hl, dt) {
+export function trajPos(pos, vel, acc, dvel, hl, dt) {
   const y = damp(hl) / 2, e = Math.exp(-y * dt), P = [], V = [], Ac = [];
   for (let i = 0; i < 3; i++) {
     const j0 = vel[i] - dvel[i], j1 = acc[i] + j0 * y;
@@ -29,7 +29,7 @@ function trajPos(pos, vel, acc, dvel, hl, dt) {
   }
   return [P, V, Ac];
 }
-function trajRot(rot, ang, dRot, hl, dt) {
+export function trajRot(rot, ang, dRot, hl, dt) {
   const y = damp(hl) / 2, e = Math.exp(-y * dt);
   const j0 = quat.toScaledAngleAxis(quat.abs(quat.mul_inv(rot, dRot)));
   const j1 = [ang[0] + j0[0] * y, ang[1] + j0[1] * y, ang[2] + j0[2] * y];

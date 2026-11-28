@@ -10,7 +10,9 @@ export const SCENARIOS = [
 ];
 // command -> desired speed (m/s) for [idle, walk, run]
 export const TARGETS = { fair: [0, 1.1, 2.5], orig: [0, 2.0, 5.0] };
+import { trajPos } from './mmctl.js';
 const DT = 1 / 30, DEG = 180 / Math.PI;
+const VEL_HL = 0.2, HZ = [10, 20, 30];
 const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
 
 export function mulberry32(seed) {
@@ -32,11 +34,11 @@ export function mmAgent(mm, targets) {
   return {
     reset: (g) => mm.reset(g),
     step: (cmd) => { const s = targets[cmd.gait]; mm.step(cmd.dir && s > 0 ? [cmd.dir[0] * s, cmd.dir[1] * s, 0] : [0, 0, 0], [0, 0, 0]); },
-    yaw: () => mm.rootYaw, vel: () => [mm.rootVel[0], mm.rootVel[1]],
+    yaw: () => mm.rootYaw, vel: () => [mm.rootVel[0], mm.rootVel[1]], pos: () => mm.rootPos,
   };
 }
 export function mfAgent(mf) {
-  return { reset: (g) => mf.reset(g), step: (cmd) => mf.step(cmd.dir, cmd.gait), yaw: () => mf.rootYaw, vel: () => mf.velWorld };
+  return { reset: (g) => mf.reset(g), step: (cmd) => mf.step(cmd.dir, cmd.gait), yaw: () => mf.rootYaw, vel: () => mf.velWorld, pos: () => mf.rootPos };
 }
 
 // one trial of one scenario -> per-segment metrics (all measured against the common TARGETS.fair speeds)
@@ -52,7 +54,8 @@ export function runTrial(agent, scen, start) {
     segs.push({ t0, t1: t0 + dur, yaw, gait, dirOn: rel !== null, kind });
     t0 += dur; prevYaw = yaw; prevGait = gait;
   });
-  const res = segs.map((s) => ({ kind: s.kind, gait: s.gait, resp: null, moveResp: null, hErr: [], mErr: [], sErr: [] }));
+  const res = segs.map((s) => ({ kind: s.kind, gait: s.gait, resp: null, moveResp: null, hErr: [], mErr: [], sErr: [], tErr: [] }));
+  const track = [];   // per step: segment, position, desired 1-s trajectory (MM's spring, common to both methods)
   const steps = Math.round(t0 / DT);
   let dirYaw = y0;
   for (let i = 0; i < steps; i++) {
@@ -61,6 +64,10 @@ export function runTrial(agent, scen, start) {
     if (s.dirOn) dirYaw = s.yaw;
     agent.step({ gait: s.gait, dir: s.gait > 0 || s.dirOn ? [Math.cos(dirYaw), Math.sin(dirYaw)] : null });
     const yaw = agent.yaw(), v = agent.vel(), spd = Math.hypot(v[0], v[1]), tt = t + DT - s.t0;
+    if (agent.pos) {
+      const p = agent.pos(), ds = TARGETS.fair[s.gait], dv = [Math.cos(dirYaw) * ds, Math.sin(dirYaw) * ds, 0];
+      track.push({ si, p: [p[0], p[1]], want: HZ.map((h) => trajPos([p[0], p[1], 0], [v[0], v[1], 0], [0, 0, 0], dv, VEL_HL, h * DT)[0]) });
+    }
     const he = Math.abs(wrap(dirYaw - yaw)), me = spd > 0.3 ? Math.abs(wrap(dirYaw - Math.atan2(v[1], v[0]))) : null;
     if (s.kind === 'heading') {
       if (r.resp === null && he < 10 / DEG) r.resp = tt;
@@ -71,6 +78,12 @@ export function runTrial(agent, scen, start) {
       r.hErr.push(he * DEG); r.sErr.push(Math.abs(spd - TARGETS.fair[s.gait]));
       if (s.gait > 0 && me !== null) r.mErr.push(me * DEG);
     }
+  }
+  // trajectory tracking: where MM's desired trajectory said we should be after 10/20/30 frames vs where we are
+  for (let i = 0; i + 30 < track.length; i++) {
+    if (track[i + 30].si !== track[i].si) continue;            // command constant over the next second only
+    let e = 0; HZ.forEach((h, k) => { const w = track[i].want[k], q = track[i + h].p; e += Math.hypot(w[0] - q[0], w[1] - q[1]); });
+    res[track[i].si].tErr.push(e / HZ.length);
   }
   return res;
 }
@@ -85,7 +98,7 @@ export function summarize(trials) {
   const steady = (key) => { const v = []; trials.forEach((tr) => tr.forEach((s) => { if (s[key].length) v.push(mean(s[key])); })); return stat(v, v.length); };
   return {
     heading: pick('heading', 'resp'), move: pick('heading', 'moveResp'), stop: pick('stop', 'resp'), start: pick('start', 'resp'),
-    hErr: steady('hErr'), mErr: steady('mErr'), sErr: steady('sErr'),
+    hErr: steady('hErr'), mErr: steady('mErr'), sErr: steady('sErr'), tErr: steady('tErr'),
   };
 }
 

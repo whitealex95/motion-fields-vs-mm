@@ -376,7 +376,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
       tMM.push(runTrial(agMM, sc, starts[i])); tMF.push(runTrial(agMF, sc, starts[i]));
     }
     const a = summarize(tMM), b = summarize(tMF);
-    const rows = [['heading 응답 (s)', 'heading', 2], ['이동 방향 응답 (s)', 'move', 2], ['정지 응답 (s)', 'stop', 2], ['출발 응답 (s)', 'start', 2],
+    const rows = [['궤적 추종 오차 (m)', 'tErr', 3], ['heading 응답 (s)', 'heading', 2], ['이동 방향 응답 (s)', 'move', 2], ['정지 응답 (s)', 'stop', 2], ['출발 응답 (s)', 'start', 2],
       ['정상상태 heading 오차 (°)', 'hErr', 1], ['정상상태 이동 방향 오차 (°)', 'mErr', 1], ['정상상태 속도 오차 (m/s)', 'sErr', 2]];
     $('batchTable').innerHTML = `<tr><th>지표 (평균±표준편차, 괄호 = 도달률)</th><th>Motion Matching</th><th>오른쪽: ${R.rung.step} ${R.rung.label}</th></tr>` +
       rows.filter(([, k]) => a[k].total || b[k].total).map(([lbl, k, d]) => `<tr><td>${lbl}</td><td class="mm">${fmt(a[k], d)}</td><td class="mf">${fmt(b[k], d)}</td></tr>`).join('');
@@ -387,8 +387,11 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
 
   // ---- MF -> MM ladder ----
   $('sRung').innerHTML = RUNGS.map((r) => `<option value="${r.id}">${r.step} · ${r.label}</option>`).join('');
-  function setRung(id, noReset) {
+  async function setRung(id, noReset) {
     const rung = RUNGS.find((r) => r.id === id) || RUNGS[0];
+    const vn = rung.variant || mfMeta.default_variant;          // each rung fixes its reward / value table
+    if (mf.variant.name !== vn) mf.setVariant(mfMeta.variants.find((v) => v.name === vn), await loadV(vn));
+    $('sVariant').value = vn;
     R = makeRight(rung, { mmMeta, A, mf });
     $('sRung').value = rung.id; syncMF();
     const isMF = rung.kind === 'mf';
@@ -409,7 +412,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     const sn = ladderData.meta.scenarios;
     const avg = (r, k) => { const v = sn.map((s) => r.results[s][k]).filter((x) => x.total && isFinite(x.mean)); return v.length ? v.reduce((p, x) => p + x.mean, 0) / v.length : NaN; };
     const rows = ladderData.rungs, cols = [
-      ['heading 응답 (s)', (r) => avg(r, 'heading'), 2, 'min'], ['heading 오차 (°)', (r) => avg(r, 'hErr'), 1, 'min'], ['이동 방향 오차 (°)', (r) => avg(r, 'mErr'), 1, 'min'],
+      ['궤적 추종 오차 (m)', (r) => avg(r, 'tErr'), 3, 'min'], ['heading 응답 (s)', (r) => avg(r, 'heading'), 2, 'min'], ['heading 오차 (°)', (r) => avg(r, 'hErr'), 1, 'min'], ['이동 방향 오차 (°)', (r) => avg(r, 'mErr'), 1, 'min'],
       ['속도 오차 (m/s)', (r) => avg(r, 'sErr'), 2, 'min'], ['출발 (s)', (r) => r.results[sn[sn.length - 1]].start, 2, null],
       ['MM과 heading 차이 (°)', (r) => r.sim.heading, 1, null], ['MM과 같은 클립', (r) => r.sim.sameClip, 0, null],
       ['점프/s', (r) => r.jumpsPerSec, 1, null], ['평균 오프셋 (rad)', (r) => r.meanOffset, 2, null]];
@@ -419,7 +422,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
         const v = f(r);
         if (v === null || v === undefined) return '<td style="color:var(--faint)">—</td>';
         if (typeof v === 'object') return `<td>${fmt(v, d)}</td>`;
-        const txt = k === 6 ? `${Math.round(v * 100)}%` : v.toFixed(d);
+        const txt = k === 7 ? `${Math.round(v * 100)}%` : v.toFixed(d);
         return `<td class="${best[k] !== null && Math.abs(v - best[k]) < 1e-9 ? 'best' : ''}">${txt}</td>`;
       }).join('') + '</tr>').join('');
     document.querySelectorAll('#ladderTable tr[data-id]').forEach((tr) => { tr.onclick = () => { setRung(tr.dataset.id); $('view').scrollIntoView({ behavior: 'smooth' }); }; });
@@ -435,8 +438,8 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
       cfgs.map((c) => `<tr class="${cls(c)}"><td>${c.label}</td>` + sn.map((s) => `<td>${fmt(c.results[s].heading)}</td>`).join('') + '</tr>').join('');
     const avg = (c, k) => { const v = sn.map((s) => c.results[s][k]).filter((x) => x.total && isFinite(x.mean)); return v.length ? v.reduce((p, x) => p + x.mean, 0) / v.length : NaN; };
     const last = sn[sn.length - 1];
-    $('evalB').innerHTML = '<tr><th>설정</th><th>출발 응답 (s)</th><th>정지 응답 (s)</th><th>이동 방향 응답 (s)</th><th>heading 오차 (°)</th><th>이동 방향 오차 (°)</th><th>속도 오차 (m/s)</th></tr>' +
-      cfgs.map((c) => `<tr class="${cls(c)}"><td>${c.label}</td><td>${fmt(c.results[last].start)}</td><td>${fmt(c.results[last].stop)}</td>` +
+    $('evalB').innerHTML = '<tr><th>설정</th><th>궤적 추종 오차 (m)</th><th>출발 응답 (s)</th><th>정지 응답 (s)</th><th>이동 방향 응답 (s)</th><th>heading 오차 (°)</th><th>이동 방향 오차 (°)</th><th>속도 오차 (m/s)</th></tr>' +
+      cfgs.map((c) => `<tr class="${cls(c)}"><td>${c.label}</td><td>${avg(c, 'tErr').toFixed(3)}</td><td>${fmt(c.results[last].start)}</td><td>${fmt(c.results[last].stop)}</td>` +
         `<td>${avg(c, 'move').toFixed(2)}</td><td>${avg(c, 'hErr').toFixed(1)}</td><td>${avg(c, 'mErr').toFixed(1)}</td><td>${avg(c, 'sErr').toFixed(2)}</td></tr>`).join('');
     $('evalMeta').textContent = `${evalData.meta.n}회 × ${sn.length} 시나리오 · seed ${evalData.meta.seed} · ${evalData.meta.date} · ${evalData.meta.note}`;
   } else $('evalMeta').textContent = 'eval.json 없음 (node tools/eval.mjs로 생성)';

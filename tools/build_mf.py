@@ -162,6 +162,44 @@ def reward(lambda_s, lambda_m):
           + lambda_m * np.abs(emov)[..., None] * MOVING[None, None, None, :])
     return R.astype(np.float32)                                   # (n, K, NTH, NS)
 
+# ---- "MM cost" reward: Motion Matching's own matching cost used as the per-frame MF reward
+#   R(m, θ, s, a) = -( Σ_l a_l ||φ̄(m) - φ(m_l)||² + || τ̂(m, θ, s) - Σ_l a_l τ(m_l) ||² )
+#   φ = MM pose features X[:, 0:15], τ = MM future-trajectory features X[:, 15:27] (both normalised, W = 1),
+#   τ̂ = MM's spring trajectory from the state's root velocity / yaw rate toward the commanded velocity,
+#   in the root frame (the spring's internal acceleration state is not part of m; taken as 0).
+XN = A['X'][:NA].astype(np.float64); XOFF = A['Xoffset'].astype(np.float64); XSC = A['Xscale'].astype(np.float64)
+HOR = np.array(meta['horizons'], np.float64) / FPS
+YV = (4 * 0.69314718056 / (meta['vel_halflife'] + 1e-5)) / 2; YR = (4 * 0.69314718056 / (meta['rot_halflife'] + 1e-5)) / 2
+
+def spring_tau(vx, vy, om, theta, sdes):
+    """MM desired-trajectory features (normalised), broadcasting over the inputs -> (..., 12)"""
+    dvx, dvy = sdes * np.cos(theta), sdes * np.sin(theta)
+    pos, dirs = [], []
+    for t in HOR:
+        e = np.exp(-YV * t)
+        for v, dv in ((vx, dvx), (vy, dvy)):
+            j0 = v - dv; j1 = j0 * YV
+            pos.append(e * ((-j1) / (YV * YV) + (-j0 - j1 * t) / YV) + j1 / (YV * YV) + j0 / YV + dv * t)
+        er = np.exp(-YR * t); j0r = -theta; j1r = om + j0r * YR
+        yaw_t = theta + er * (j0r + j1r * t)
+        dirs += [np.cos(yaw_t), np.sin(yaw_t)]
+    f = np.stack(np.broadcast_arrays(*(pos + dirs)), -1)
+    return (f - XOFF[15:27]) / XSC[15:27]
+
+def reward_mmcost(pose_w=1.0):
+    vloc = vel[vidx][:, 35:37] * FPS; om = vel[vidx][:, 37] * FPS
+    tau_hat = spring_tau(vloc[:, 0, None, None], vloc[:, 1, None, None], om[:, None, None],
+                         TH[None, :, None], SPEEDS_A[None, None, :])           # (n, NTH, NS, 12)
+    phi_bar = XN[vidx, 0:15]                                              # DB state: its own pose features
+    pose = pose_w * np.einsum('nak,nk->na', ACT, ((XN[gNB, 0:15] - phi_bar[:, None, :]) ** 2).sum(-1))
+    tblend = np.einsum('nak,nkd->nad', ACT, XN[gNB, 15:27])                 # (n, K, 12)
+    R = np.empty((n, K, NTH, NS), np.float32)
+    for a in range(0, n, 2048):
+        b = min(n, a + 2048)
+        d = tau_hat[a:b, None] - tblend[a:b, :, None, None, :]
+        R[a:b] = -(pose[a:b, :, None, None] + (d * d).sum(-1))
+    return R
+
 def value_iteration(R, V0, tag):
     V = V0.copy()
     for it in range(MAX_IT):
@@ -185,15 +223,18 @@ VARIANTS = [
     ('lm10',    0.6, 1.0, 'λ_m = 1.0 (이동 방향 강조)'),
     ('ls03',    0.3, 0.5, 'λ_s = 0.3 (속도 약하게)'),
     ('ls12',    1.2, 0.5, 'λ_s = 1.2 (속도 강하게)'),
+    ('mmcost',  None, None, 'R = −(MM 매칭 비용: 포즈 φ + 1초 궤적 τ)'),
+    ('mmtraj',  None, None, 'R = −(MM 1초 궤적 비용만, 포즈 항 제외)'),
 ]
 os.makedirs(D_OUT, exist_ok=True)
 todo = [] if WHICH == 'merge' else [v for v in VARIANTS if WHICH == 'all' or v[0] in WHICH.split(',')]
 for name, ls, lm, label in todo:
-    V, iters, diff = value_iteration(reward(ls, lm), np.zeros((n, NTH, NS), np.float32), name)
+    R_ = reward_mmcost(1.0) if name == 'mmcost' else reward_mmcost(0.0) if name == 'mmtraj' else reward(ls, lm)
+    V, iters, diff = value_iteration(R_, np.zeros((n, NTH, NS), np.float32), name)
     vmin, vmax = float(V.min()), float(V.max())
     Vq = np.round((V - vmin) / (vmax - vmin) * 65535).astype(np.uint16)
     fn = f'mfV_{name}.bin'; open(os.path.join(D_OUT, fn), 'wb').write(Vq.tobytes())
-    meta = {'name': name, 'label': label, 'lambda_s': ls, 'lambda_m': lm, 'file': fn, 'shape': list(Vq.shape),
+    meta = {'name': name, 'label': label, 'lambda_s': ls, 'lambda_m': lm, 'reward': 'mmcost' if name in ('mmcost', 'mmtraj') else 'task', 'pose_w': 0.0 if name == 'mmtraj' else 1.0, 'file': fn, 'shape': list(Vq.shape),
             'v_min': vmin, 'v_max': vmax, 'vi_iterations': iters, 'vi_final_delta': diff}
     json.dump(meta, open(os.path.join(D_OUT, f'mfV_{name}.json'), 'w'))
     print(f'wrote {fn}', flush=True)

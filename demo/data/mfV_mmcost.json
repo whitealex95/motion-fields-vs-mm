@@ -1,0 +1,1 @@
+{"name": "mmcost", "label": "R = \u2212(MM \ub9e4\uce6d \ube44\uc6a9: \ud3ec\uc988 \u03c6 + 1\ucd08 \uada4\uc801 \u03c4)", "lambda_s": null, "lambda_m": null, "reward": "mmcost", "file": "mfV_mmcost.bin", "shape": [29620, 18, 3], "v_min": -5591.76416015625, "v_max": -20.017301559448242, "vi_iterations": 900, "vi_final_delta": 0.0078125}

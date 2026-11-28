@@ -1,0 +1,1 @@
+{"name": "mmtraj", "label": "R = \u2212(MM 1\ucd08 \uada4\uc801 \ube44\uc6a9\ub9cc, \ud3ec\uc988 \ud56d \uc81c\uc678)", "lambda_s": null, "lambda_m": null, "reward": "mmcost", "pose_w": 0.0, "file": "mfV_mmtraj.bin", "shape": [29620, 18, 3], "v_min": -5591.669921875, "v_max": -19.99810218811035, "vi_iterations": 900, "vi_final_delta": 0.0078125}

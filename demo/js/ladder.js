@@ -21,12 +21,16 @@ export class HybridController extends MMController {
   setTask(gait) { this.sBin = gait; this.sDes = this.mf.speeds[gait]; }
   _pose(i, j) { const X = this.X; let s = 0; for (let k = 0; k < 15; k++) { const d = X[i * 27 + k] - X[j * 27 + k]; s += d * d; } return s; }
   // MF reward of moving to f+1 (+ gamma V(f+1)), optionally minus a pose-continuity penalty (greedy.html step 4)
-  _qParts(f, theta, cur) {
+  _qParts(f, theta, cur, Xq) {
     const mf = this.mf, v = mf.vel, o = f * VD, dyaw = v[o + 37], spd = Math.hypot(v[o + 35], v[o + 36]) * FPS;
     const nx = mf.g2v[f + 1]; if (nx < 0) return null;
     const th2 = wrap(theta - dyaw);
-    const em = this.sDes > 0 ? Math.abs(wrap(theta - Math.atan2(v[o + 36], v[o + 35]))) : 0;
-    const R = -(Math.abs(th2) + mf.lambdaS * Math.abs(spd - this.sDes) + mf.lambdaM * em);
+    let R;
+    if (Xq) { const p = this._parts(Xq, f); R = -(mf.poseW * p.pose + p.traj); }   // "MM cost" variant: MM's matching cost
+    else {
+      const em = this.sDes > 0 ? Math.abs(wrap(theta - Math.atan2(v[o + 36], v[o + 35]))) : 0;
+      R = -(Math.abs(th2) + mf.lambdaS * Math.abs(spd - this.sDes) + mf.lambdaM * em);
+    }
     const gV = mf.gamma * mf._valueAt([nx], [1], th2, this.sBin);
     const P = this.lambdaPose > 0 && f !== cur ? this.lambdaPose * this._pose(cur, f) : 0;
     return { R, gV, P, Q: R + gV - P };
@@ -53,8 +57,10 @@ export class HybridController extends MMController {
       if (jumped) this._jump(cur, best.f, curParts ? curParts.total : NaN, best.total);
     } else {
       const theta = wrap(Math.atan2(this.desiredDir[1], this.desiredDir[0]) - this.rootYaw);
-      const curQ = this.mf.g2v[cur] >= 0 ? this._qParts(cur, theta, cur) : null;
-      for (const f of cands) { const q = this._qParts(f, theta, cur); if (q) insert({ f, clip: this.clipOf(f), ...q }, 'Q', false); }
+      const mmc = this.mf.rewardKind === 'mmcost', Xq = mmc ? this._runtimeFeatures(quat.yaw(this.rootYaw)) : null;
+      const okF = (f) => !mmc || f < this.stops[this.clipOf(f)] - this.H;      // MM's own search range for its cost
+      const curQ = this.mf.g2v[cur] >= 0 && okF(cur) ? this._qParts(cur, theta, cur, Xq) : null;
+      for (const f of (mmc && this.cand !== 'knn' ? this.globalTraj : cands)) { if (!okF(f)) continue; const q = this._qParts(f, theta, cur, Xq); if (q) insert({ f, clip: this.clipOf(f), ...q }, 'Q', false); }
       const thr = curQ ? curQ.Q + this.biasV : -Infinity, best = top[0];
       const jumped = !!best && best.f !== cur && best.Q > thr;
       this.lastSearch = { type: 'value', t: this.t, from: cur, fromClip: this.clipOf(cur), cur: curQ, thr, cands: top, jumped, to: jumped ? best.f : cur, nCand: cands.length };
@@ -79,6 +85,12 @@ export const RUNGS = [
     desc: '후보를 DB 전체로 넓히면 왼쪽 MM과 프레임 단위로 같아집니다(두 화면이 똑같이 움직임).' },
   { id: 'mmv', step: '곁가지', label: '전역 후보 + V (포즈 항 없음)', kind: 'mm', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15 },
     desc: 'MM의 전역 점프에 MF의 R+γV 점수를 씁니다. 지표는 좋지만 포즈 연속성 항이 없어서 큰 점프가 잦습니다.' },
+  { id: 'mfmmc', step: "0'", label: 'MF · reward = MM 매칭 비용', kind: 'mf', variant: 'mmcost', mf: { policy: 'value', oneHot: false, pullChosen: false, delta: 0.1 },
+    desc: 'MF 그대로이되 reward를 MM의 매칭 비용(포즈 φ + 1초 궤적 τ, 같은 feature·같은 spring)으로 바꾸고 V를 다시 학습했습니다. 목표가 MM과 같아서 기계(국소 블렌딩 + V vs 전역 점프)의 차이만 남습니다.' },
+  { id: 'mfmmt', step: "0''", label: 'MF · reward = MM 궤적 비용만 (포즈 항 제외)', kind: 'mf', variant: 'mmtraj', mf: { policy: 'value', oneHot: false, pullChosen: false, delta: 0.1 },
+    desc: "0'에서 포즈 항을 뺀 것입니다. MM은 포즈 비용을 점프할 때 한 번만 내지만 MF는 매 프레임 누적하므로, 포즈 항이 '바뀌지 말라'는 관성 벌점으로 변합니다. 그 효과를 분리해서 봅니다." },
+  { id: 'mmvmmc', step: '곁가지', label: 'MM + V (MM 비용으로 학습한 장기 가치)', kind: 'mm', variant: 'mmcost', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15 },
+    desc: 'MM과 완전히 같은 비용으로 고르되, 1초 너머의 결과를 V로 더합니다: −c(i,j) + γV(j+1). 목표가 같을 때 "장기 가치"만의 효과를 봅니다.' },
   { id: 'mmvp', step: '곁가지', label: '전역 후보 + V + 포즈 항 (λ=0.1)', kind: 'mm', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15, lambdaPose: 0.1 },
     desc: '위에 greedy.html 4단계의 포즈 벌점 −λ‖φ(i)−φ(j)‖²를 더합니다. 점프 크기를 MM 수준으로 줄이면서 V의 이점이 남는지 봅니다.' },
 ];

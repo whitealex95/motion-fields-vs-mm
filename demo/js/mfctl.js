@@ -44,6 +44,10 @@ export class MFController {
     this.gamma = mfMeta.gamma; this.eps = mfMeta.eps; this.cv = mfMeta.c_v;
     this.sb = Float32Array.from(mfMeta.beta, Math.sqrt);
     this.clipNames = mmMeta.clip_names; this.starts = A.starts; this.stops = A.stops;
+    // MM feature database + spring constants (for the "MM cost" reward variant)
+    this.X = A.X; this.Xo = A.Xoffset; this.Xs = A.Xscale;
+    this.HOR = mmMeta.horizons.map((h) => h / mmMeta.fps);
+    this.YV = (4 * 0.69314718056 / (mmMeta.vel_halflife + 1e-5)) / 2; this.YR = (4 * 0.69314718056 / (mmMeta.rot_halflife + 1e-5)) / 2;
     this.searchClips = Array.from(A.search_clips);
     // settings (UI)
     this.delta = mfMeta.delta; this.policy = 'value'; this.oneHot = false; this.pullChosen = false;
@@ -104,10 +108,25 @@ export class MFController {
     if (Vq.length !== this.n * this.NTH * this.NS) throw new Error('value table size mismatch');
     const V = new Float32Array(Vq.length), vr = (meta.v_max - meta.v_min) / 65535;
     for (let i = 0; i < Vq.length; i++) V[i] = meta.v_min + Vq[i] * vr;
-    this.V = V; this.variant = meta; this.lambdaS = meta.lambda_s; this.lambdaM = meta.lambda_m;
+    this.V = V; this.variant = meta; this.lambdaS = meta.lambda_s; this.lambdaM = meta.lambda_m; this.rewardKind = meta.reward || 'task'; this.poseW = meta.pose_w ?? 1;
   }
 
   plr(g) { const o = g * 4, a = this.A.pelvLocalRot; return [a[o], a[o + 1], a[o + 2], a[o + 3]]; }
+  // MM's desired-trajectory features τ̂ (normalised), root frame, spring acceleration state = 0 (as in build_mf.py)
+  springTau(vx, vy, om, theta, s) {
+    const out = new Float64Array(12), dvx = s * Math.cos(theta), dvy = s * Math.sin(theta), YV = this.YV, YR = this.YR;
+    this.HOR.forEach((t, k) => {
+      const e = Math.exp(-YV * t);
+      [[vx, dvx], [vy, dvy]].forEach(([v, dv], ax) => {
+        const j0 = v - dv, j1 = j0 * YV;
+        out[2 * k + ax] = e * ((-j1) / (YV * YV) + (-j0 - j1 * t) / YV) + j1 / (YV * YV) + j0 / YV + dv * t;
+      });
+      const er = Math.exp(-YR * t), j0r = -theta, j1r = om + j0r * YR, yaw = theta + er * (j0r + j1r * t);
+      out[6 + 2 * k] = Math.cos(yaw); out[7 + 2 * k] = Math.sin(yaw);
+    });
+    for (let i = 0; i < 12; i++) out[i] = (out[i] - this.Xo[15 + i]) / this.Xs[15 + i];
+    return out;
+  }
   // shallow clone for look-ahead rollouts (shares DB/features/V, owns state + its own k-NN stamp buffer)
   cloneForRollout() {
     const c = Object.create(this);
@@ -235,6 +254,14 @@ export class MFController {
     const nn = this._knnExact(f, K);
     const w = this._weights(nn.d2);
     const nbV = nn.idx, nbG = Array.from(nbV, (i) => this.vidx[i]);
+    // MM-cost reward: neighbour-weighted pose features of the current state, desired trajectory, per-neighbour pose distances
+    let tauHat = null, poseD = null;
+    if (this.rewardKind === 'mmcost') {
+      const X = this.X, phi = new Float64Array(15);
+      nbG.forEach((g, l) => { for (let i = 0; i < 15; i++) phi[i] += w[l] * X[g * 27 + i]; });
+      poseD = nbG.map((g) => { let d = 0; for (let i = 0; i < 15; i++) { const e = phi[i] - X[g * 27 + i]; d += e * e; } return d; });
+      tauHat = this.springTau(this.v[35] * FPS, this.v[36] * FPS, this.v[37] * FPS, theta, sDes);
+    }
     // 2) actions
     let acts = [];
     if (this.policy === 'passive') acts.push({ a: Array.from(w), j: -1 });
@@ -252,8 +279,17 @@ export class MFController {
       const dyaw = it.vp[37];
       const spd = Math.hypot(it.vp[35], it.vp[36]) * FPS;
       const th2 = wrap(theta - dyaw);
-      const emov = sDes > 0 ? Math.abs(wrap(theta - Math.atan2(it.vp[36], it.vp[35]))) : 0;   // movement-direction error
-      const R = -(Math.abs(th2) + this.lambdaS * Math.abs(spd - sDes) + this.lambdaM * emov);
+      let R;
+      if (tauHat) {                                   // -( Σ a_l ||φ̄-φ_l||² + ||τ̂ - Σ a_l τ_l||² )
+        const X = this.X; let pose = 0, traj = 0;
+        const tb = new Float64Array(12);
+        act.a.forEach((al, l) => { if (!al) return; pose += al * poseD[l]; const o = nbG[l] * 27 + 15; for (let i = 0; i < 12; i++) tb[i] += al * X[o + i]; });
+        for (let i = 0; i < 12; i++) { const e = tauHat[i] - tb[i]; traj += e * e; }
+        R = -(this.poseW * pose + traj);
+      } else {
+        const emov = sDes > 0 ? Math.abs(wrap(theta - Math.atan2(it.vp[36], it.vp[35]))) : 0;   // movement-direction error
+        R = -(Math.abs(th2) + this.lambdaS * Math.abs(spd - sDes) + this.lambdaM * emov);
+      }
       let Vn = 0;
       if (this.policy === 'value') {
         const nn2 = this._knnLocal(it.feat, nbV, K);
