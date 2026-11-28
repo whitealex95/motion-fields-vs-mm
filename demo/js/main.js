@@ -162,6 +162,29 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   let playing = true, timeScale = 1, acc = 0, last = performance.now() / 1000, simT = 0;
   let desYaw = mm.rootYaw, lastCmd = { gait: -1, dir: null };
   let curMM, prevMM, curMF, prevMF, ghostMM, ghostMF;
+  // render-time interpolation of everything drawn from the 30 Hz sim (ghosts, arrows, trajectory gizmo)
+  let visPrev = null, visCur = null;
+  const snapshot = () => ({ mmRoot: [...mm.rootPos], rRoot: [...R.pos()], rYaw: R.yaw(),
+    T: mm.Tpos.map((p) => [...p]), D: mm.Tdir.map((d) => [...d]), gMM: ghostMM, gMF: ghostMF });
+  // display-only smoothing of the MF ghost (its reference DB frame hops ~27x/s): same half-life as MM's
+  // inertialization, applied in the character's root frame so the ghost does not lag behind the body
+  const GHOST_A = 1 - Math.pow(2, -DT / 0.075), ZAX = new THREE.Vector3(0, 0, 1);
+  let ghostLocal = null;
+  function smoothGhost(target, root, yaw) {
+    const qy = new THREE.Quaternion().setFromAxisAngle(ZAX, -yaw);
+    const ql = new THREE.Quaternion(target[4], target[5], target[6], target[3]).premultiply(qy);
+    const off = [target[0] - root[0], target[1] - root[1]];
+    if (!ghostLocal) ghostLocal = { off, z: target[2], q: ql, j: Float64Array.from(target.subarray(7)) };
+    else {
+      const g = ghostLocal; g.off = [g.off[0] + GHOST_A * (off[0] - g.off[0]), g.off[1] + GHOST_A * (off[1] - g.off[1])];
+      g.z += GHOST_A * (target[2] - g.z); g.q.slerp(ql, GHOST_A);
+      for (let i = 0; i < 29; i++) g.j[i] += GHOST_A * (target[7 + i] - g.j[i]);
+    }
+    const g = ghostLocal, out = new Float64Array(36), qw = g.q.clone().premultiply(qy.invert());
+    out[0] = root[0] + g.off[0]; out[1] = root[1] + g.off[1]; out[2] = g.z;
+    out[3] = qw.w; out[4] = qw.x; out[5] = qw.y; out[6] = qw.z; out.set(g.j, 7);
+    return out;
+  }
   const HIST = 12 * 30;
   let H;
   function clearHist() { H = { t: [], eMM: [], eMF: [], mMM: [], mMF: [], sMM: [], sMF: [], tgMM: [], tgMF: [], off: [], drift: [], clipMM: [], mix: [], jump: [], jumpR: [], marks: [], mmFrames: [], mfDom: [] }; }
@@ -240,7 +263,10 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     prevMF = curMF; curMF = R.step(cmd);
     simT += DT;
     if (scen && cmd.seg) { scoreScenario(cmd.seg); if (Math.round(simT * 30) % 6 === 0) renderResults(); }
-    ghostMM = mm.qpos(false); ghostMF = R.ghost();
+    ghostMM = mm.qpos(false);
+    const gT = R.ghost();
+    ghostMF = R.kind === 'mf' && $('cGhostSmooth').checked ? smoothGhost(gT, R.pos(), R.yaw()) : (ghostLocal = null, gT);
+    visPrev = visCur; visCur = snapshot();
     pushH('t', simT);
     pushH('eMM', Math.abs(wrap(desYaw - mm.rootYaw)) * DEG); pushH('eMF', Math.abs(wrap(desYaw - R.yaw())) * DEG);
     pushH('mMM', cmd.gait > 0 ? moveErr(mm.rootVel) : null); pushH('mMF', cmd.gait > 0 ? moveErr(R.vel()) : null);
@@ -271,7 +297,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     stopScenario(); mm.reset(); R.reset(); simT = 0; desYaw = mm.rootYaw; lastCmd = { gait: -1, dir: null }; clearHist();
     W.mm.trailPts.length = 0; W.mf.trailPts.length = 0; ringT = -1; flashT = -1; ringRT = -1; flashRT = -1;
     curMM = prevMM = mm.qpos(true); curMF = prevMF = R.qpos();
-    ghostMM = mm.qpos(false); ghostMF = curMF;
+    ghostMM = mm.qpos(false); ghostMF = curMF; ghostLocal = null; visPrev = visCur = null;
     simStep();
   }
 
@@ -591,16 +617,18 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     last = now;
     const a = playing ? acc / DT : 1;
     const qMM = interp(prevMM, curMM, a), qMF = interp(prevMF, curMF, a);
-    updateWorld(W.mm, qMM, ghostMM); updateWorld(W.mf, qMF, ghostMF);
+    const vc = visCur, vp = visPrev || visCur;
+    const L2 = (p, q) => [p[0] + (q[0] - p[0]) * a, p[1] + (q[1] - p[1]) * a];
+    updateWorld(W.mm, qMM, interp(vp.gMM, vc.gMM, a)); updateWorld(W.mf, qMF, interp(vp.gMF, vc.gMF, a));
     // MM gizmo
     for (let k = 0; k < 3; k++) {
-      const p = mm.Tpos[k], dir = mm.Tdir[k]; gizS[k].position.set(p[0], p[1], 0.05);
+      const p = L2(vp.T[k], vc.T[k]), dir = L2(vp.D[k], vc.D[k]); gizS[k].position.set(p[0], p[1], 0.05);
       vP.set(p[0], p[1], 0.05); vC.set(p[0] + 0.3 * dir[0], p[1] + 0.3 * dir[1], 0.05);
       vM.addVectors(vP, vC).multiplyScalar(0.5); gizK[k].position.copy(vM); vD.subVectors(vC, vP).normalize(); gizK[k].quaternion.setFromUnitVectors(_yA, vD); gizK[k].scale.set(1, vP.distanceTo(vC), 1);
     }
-    arrDesMM.position.set(mm.rootPos[0], mm.rootPos[1], 0.04); arrDesMM.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
-    const rp = R.pos(); arrDes.position.set(rp[0], rp[1], 0.04); arrDes.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
-    arrCur.position.set(rp[0], rp[1], 0.06); arrCur.setDirection(new THREE.Vector3(Math.cos(R.yaw()), Math.sin(R.yaw()), 0));
+    const mr = L2(vp.mmRoot, vc.mmRoot); arrDesMM.position.set(mr[0], mr[1], 0.04); arrDesMM.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
+    const rp = L2(vp.rRoot, vc.rRoot), ry = vp.rYaw + wrap(vc.rYaw - vp.rYaw) * a; arrDes.position.set(rp[0], rp[1], 0.04); arrDes.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
+    arrCur.position.set(rp[0], rp[1], 0.06); arrCur.setDirection(new THREE.Vector3(Math.cos(ry), Math.sin(ry), 0));
     // jump ring / flash (sim-time based so slow motion shows them longer)
     if (ringT >= 0 && ringT < 0.6) { ring.visible = true; ring.position.x = qMM[0]; ring.position.y = qMM[1]; ring.scale.setScalar(1 + ringT * 2.5); ring.material.opacity = 0.9 * (1 - ringT / 0.6); } else ring.visible = false;
     $('flash').style.opacity = flashT >= 0 && flashT < 0.5 ? 1 : 0;

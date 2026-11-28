@@ -127,6 +127,7 @@
   </span>
   <span class="grp">
     <label class="tg"><input type="checkbox" id="cGhost" checked> 고스트</label>
+    <label class="tg" title="MF의 고스트(최근접 DB 프레임)는 기준 프레임이 초당 ~27번 바뀝니다. 켜면 MM inertialization과 같은 half-life 0.075s로 표시만 평활합니다."><input type="checkbox" id="cGhostSmooth" checked> MF 고스트 평활</label>
     <label class="tg"><input type="checkbox" id="cGizmo" checked> 목표 궤적/방향</label>
     <label class="tg"><input type="checkbox" id="cTrail" checked> 발자취</label>
   </span>
@@ -261,7 +262,7 @@
   <div class="panel mf"><h3>MF에서 전환이 일어나는 방식</h3>
     <ul>
       <li>매 프레임 이웃 15개가 새로 정해지고(타임라인의 점들), 15개 action 중 Q가 가장 큰 것이 선택됩니다. 한 action은 이웃 하나에 최소 50% 가중치를 줍니다.</li>
-      <li>캐릭터 포즈는 DB 프레임이 아니라 <b>이웃 velocity 블렌드의 적분</b>입니다. 고스트는 최근접 DB 프레임(drift 대상)이고, ③의 청록 선이 그 거리 d(m, m̄)입니다.</li>
+      <li>캐릭터 포즈는 DB 프레임이 아니라 <b>이웃 velocity 블렌드의 적분</b>입니다. 고스트는 최근접 DB 프레임(drift 대상)이고, ③의 청록 선이 그 거리 d(m, m̄)입니다. 최근접 이웃이 거의 매 프레임 다른 프레임으로 바뀌기 때문에(초당 약 27번, MM의 재생 프레임은 2.3번), 고스트는 기본적으로 0.075초 평활해서 보여줍니다. 상단 "MF 고스트 평활"을 끄면 원래의 깜빡임이 보입니다.</li>
       <li>④의 청록 영역은 이웃 가중치를 클립별로 합한 혼합 비율입니다. 한 클립에서 다른 클립으로 <b>섞이면서</b> 넘어갑니다.</li>
       <li>MF 설정에서 one-hot + δ=1 + "선택한 이웃"으로 바꾸면(greedy.html 1·2단계) MF가 "매 프레임 kNN 안에서 점프하는 MM"으로 바뀝니다.</li>
     </ul>
