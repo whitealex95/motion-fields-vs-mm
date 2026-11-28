@@ -54,6 +54,13 @@ export class MMController {
     this.search = Array.from(A.search_clips, (ci) => [ci, A.starts[ci], A.stops[ci]]);
     this.reset();
   }
+  // shallow clone for look-ahead rollouts: shares the database, owns every piece of mutable state
+  cloneForRollout() {
+    const c = Object.create(this);
+    c.offDof = this.offDof.slice(); c.offDofVel = this.offDofVel.slice(); c.offPP = this.offPP.slice(); c.offPPVel = this.offPPVel.slice();
+    c.offPR = this.offPR.slice(); c.offPAng = this.offPAng.slice(); c.events = []; c.lastSearch = null;
+    return c;
+  }
   _row(arr, d, f) { const b = f * d, r = new Array(d); for (let i = 0; i < d; i++) r[i] = arr[b + i]; return r; }
   dof(f) { return this._row(this.A.dof, 29, f); }
   dofVel(f) { return this._row(this.A.dofVel, 29, f); }

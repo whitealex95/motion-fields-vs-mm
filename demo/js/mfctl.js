@@ -108,6 +108,14 @@ export class MFController {
   }
 
   plr(g) { const o = g * 4, a = this.A.pelvLocalRot; return [a[o], a[o + 1], a[o + 2], a[o + 3]]; }
+  // shallow clone for look-ahead rollouts (shares DB/features/V, owns state + its own k-NN stamp buffer)
+  cloneForRollout() {
+    const c = Object.create(this);
+    c.stamp = new Int32Array(this.n); c.stampId = 1;
+    c.dof = this.dof.slice(); c.plp = this.plp.slice(); c.plrq = this.plrq.slice(); c.rootPos = this.rootPos.slice();
+    c.v = Float32Array.from(this.v); c.velWorld = this.velWorld.slice(); c.diag = this.diag;
+    return c;
+  }
   clipOf(g) { return this.A.clip_id[g]; }
 
   _feat(dof, plr, plpz, v, out, o) {

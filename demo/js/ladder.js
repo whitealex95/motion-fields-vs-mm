@@ -4,6 +4,7 @@
 
 import { MMController } from './mmctl.js';
 import { quat } from './quat.js';
+import { rollout, clipContinuation } from './predict.js';
 
 const VD = 38, FPS = 30;
 const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
@@ -95,6 +96,8 @@ export function makeRight(rung, { mmMeta, A, mf }) {
       qpos: () => mf.qpos(), ghost: () => mf.ghostQpos(mf.diag ? mf.diag.nearestG : 30),
       cont: () => (mf.diag ? mf.diag.nearestD : 0), mix: onehot, dom: () => (mf.diag ? mf.diag.dominantG : 30),
       clip: () => A.clip_id[mf.diag ? mf.diag.nearestG : 30], jumped: () => false,
+      predictRollout: (cmd) => rollout(mf.cloneForRollout(), (c) => c.step(cmd.dir, cmd.gait)),
+      predictCont: () => clipContinuation(A, mf.diag ? mf.diag.dominantG : 30, mf.rootPos, mf.rootYaw),
     };
   }
   const h = new HybridController(mmMeta, A, mf, rung.h);
@@ -106,5 +109,7 @@ export function makeRight(rung, { mmMeta, A, mf }) {
     qpos: () => h.qpos(true), ghost: () => h.qpos(false),
     cont: () => h.offsetNorm, mix: () => { const m = new Array(A.starts.length).fill(0); m[h.clipOf(h.animFrame)] = 1; return m; }, dom: () => h.animFrame,
     clip: () => h.clipOf(h.animFrame), jumped: () => h.justJumped,
+    predictRollout: (cmd) => rollout(h.cloneForRollout(), (c) => { c.setTask(cmd.gait); const s = mf.speeds[cmd.gait]; return c.step(cmd.dir && s > 0 ? [cmd.dir[0] * s, cmd.dir[1] * s, 0] : [0, 0, 0], [0, 0, 0]); }),
+    predictCont: () => clipContinuation(A, h.animFrame, h.rootPos, h.rootYaw),
   };
 }

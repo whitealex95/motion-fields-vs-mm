@@ -9,6 +9,7 @@ import { fk } from './fk.js';
 import * as VZ from './viz.js';
 import { SCENARIOS, TARGETS, randomStarts, runTrial, summarize, fmt, mmAgent } from './evaluate.js';
 import { RUNGS, makeRight } from './ladder.js';
+import { rollout, clipContinuation } from './predict.js';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const $ = (id) => document.getElementById(id);
@@ -64,9 +65,9 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
     return { g, gm };
   });
-  function buildRobot(ghostColor) {
+  function buildRobot(ghostColor, opacity = 0.22) {
     const root = new THREE.Group(), groups = bodies.map(() => { const g = new THREE.Group(); root.add(g); return g; });
-    const ghostMat = ghostColor ? new THREE.MeshBasicMaterial({ color: ghostColor, transparent: true, opacity: 0.22, depthWrite: false }) : null;
+    const ghostMat = ghostColor ? new THREE.MeshBasicMaterial({ color: ghostColor, transparent: true, opacity, depthWrite: false }) : null;
     for (const { g, gm } of geos) {
       const mat = ghostMat || new THREE.MeshStandardMaterial({ color: new THREE.Color(gm.rgba[0], gm.rgba[1], gm.rgba[2]), metalness: 0.55, roughness: 0.45, flatShading: true });
       const m = new THREE.Mesh(g, mat); if (!ghostColor) { m.castShadow = true; m.receiveShadow = true; }
@@ -93,13 +94,19 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     floor.receiveShadow = true; scene.add(floor);
     const robot = buildRobot(null), ghost = buildRobot(accent);
     scene.add(robot.root); scene.add(ghost.root);
+    // look-ahead ghosts (+0.33 / +0.66 / +1.0 s) and the predicted root path
+    const future = [0.32, 0.22, 0.14].map((op) => { const g = buildRobot(accent, op); g.root.visible = false; scene.add(g.root); return g; });
+    const pathGeo = new THREE.BufferGeometry(); pathGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 31), 3));
+    const path = new THREE.Line(pathGeo, new THREE.LineDashedMaterial({ color: accent, dashSize: 0.08, gapSize: 0.06 }));
+    path.frustumCulled = false; path.visible = false; scene.add(path);
+    const marks = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.09, 24), new THREE.MeshBasicMaterial({ color: accent })); m.visible = false; m.position.z = 0.012; scene.add(m); return m; });
     const trailGeo = new THREE.BufferGeometry(); const trailPos = new Float32Array(3 * 900);
     trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
     const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.85 }));
     trail.frustumCulled = false; scene.add(trail);
     const gizmo = new THREE.Group(); scene.add(gizmo);
     const cam = new THREE.PerspectiveCamera(50, 1, 0.05, 200); cam.up.set(0, 0, 1);
-    return { scene, sun, robot, ghost, trail, trailGeo, trailPos, trailPts: [], gizmo, cam, target: new THREE.Vector3(0, 0, 0.8) };
+    return { scene, sun, robot, ghost, future, path, pathGeo, marks, trail, trailGeo, trailPos, trailPts: [], gizmo, cam, target: new THREE.Vector3(0, 0, 0.8) };
   }
   const W = { mm: makeWorld(VZ.MM_COLOR), mf: makeWorld(VZ.MF_COLOR) };
 
@@ -164,8 +171,9 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   let curMM, prevMM, curMF, prevMF, ghostMM, ghostMF;
   // render-time interpolation of everything drawn from the 30 Hz sim (ghosts, arrows, trajectory gizmo)
   let visPrev = null, visCur = null;
+  let ghostMode = 'now', predMM = null, predR = null, rollEvery = 3, rollMs = 0, stepCount = 0;
   const snapshot = () => ({ mmRoot: [...mm.rootPos], rRoot: [...R.pos()], rYaw: R.yaw(),
-    T: mm.Tpos.map((p) => [...p]), D: mm.Tdir.map((d) => [...d]), gMM: ghostMM, gMF: ghostMF });
+    T: mm.Tpos.map((p) => [...p]), D: mm.Tdir.map((d) => [...d]), gMM: ghostMM, gMF: ghostMF, fMM: predMM, fR: predR });
   // display-only smoothing of the MF ghost (its reference DB frame hops ~27x/s): same half-life as MM's
   // inertialization, applied in the character's root frame so the ghost does not lag behind the body
   const GHOST_A = 1 - Math.pow(2, -DT / 0.075), ZAX = new THREE.Vector3(0, 0, 1);
@@ -266,6 +274,14 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     ghostMM = mm.qpos(false);
     const gT = R.ghost();
     ghostMF = R.kind === 'mf' && $('cGhostSmooth').checked ? smoothGhost(gT, R.pos(), R.yaw()) : (ghostLocal = null, gT);
+    // look-ahead ghosts: data continuation every step (cheap), rollouts every few steps (30 sim steps each)
+    stepCount++;
+    if (ghostMode === 'cont') { predMM = clipContinuation(A, mm.animFrame, mm.rootPos, mm.rootYaw); predR = R.predictCont(); }
+    else if (ghostMode === 'rollout' && (!predMM || stepCount % rollEvery === 0)) {
+      const t0 = performance.now();
+      predMM = rollout(mm.cloneForRollout(), (c) => c.step(mmVel(cmd), [0, 0, 0])); predR = R.predictRollout(cmd);
+      rollMs = performance.now() - t0; rollEvery = rollMs > 14 ? 6 : rollMs > 6 ? 3 : 1;
+    } else if (ghostMode !== 'rollout' && ghostMode !== 'cont') { predMM = predR = null; }
     visPrev = visCur; visCur = snapshot();
     pushH('t', simT);
     pushH('eMM', Math.abs(wrap(desYaw - mm.rootYaw)) * DEG); pushH('eMF', Math.abs(wrap(desYaw - R.yaw())) * DEG);
@@ -297,7 +313,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     stopScenario(); mm.reset(); R.reset(); simT = 0; desYaw = mm.rootYaw; lastCmd = { gait: -1, dir: null }; clearHist();
     W.mm.trailPts.length = 0; W.mf.trailPts.length = 0; ringT = -1; flashT = -1; ringRT = -1; flashRT = -1;
     curMM = prevMM = mm.qpos(true); curMF = prevMF = R.qpos();
-    ghostMM = mm.qpos(false); ghostMF = curMF; ghostLocal = null; visPrev = visCur = null;
+    ghostMM = mm.qpos(false); ghostMF = curMF; ghostLocal = null; visPrev = visCur = null; predMM = predR = null; stepCount = 0;
     simStep();
   }
 
@@ -321,9 +337,11 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   $('pMF').onclick = () => { mf.policy = 'value'; mf.oneHot = false; mf.pullChosen = false; mf.delta = mf.P.delta; syncMF(); };
   $('pMF2MM').onclick = () => { mf.policy = 'value'; mf.oneHot = true; mf.pullChosen = true; mf.delta = 1; syncMF(); };
   $('pMM').onclick = () => { mm.SEARCH_TIME = mm.defaults.searchTime; mm.INERT = mm.defaults.inert; mm.CURRENT_BIAS = mm.defaults.bias; syncSearch(); syncInert(); syncBias(); };
-  ['cGhost', 'cGizmo', 'cTrail'].forEach((id) => { $(id).onchange = applyToggles; });
+  ['cGizmo', 'cTrail'].forEach((id) => { $(id).onchange = applyToggles; });
+  $('sGhostMode').onchange = (e) => { ghostMode = e.target.value; predMM = predR = null; applyToggles(); if (!playing) simStep(); };
   function applyToggles() {
-    W.mm.ghost.root.visible = W.mf.ghost.root.visible = $('cGhost').checked;
+    W.mm.ghost.root.visible = W.mf.ghost.root.visible = ghostMode === 'now';
+    $('cGhostSmooth').parentElement.style.display = ghostMode === 'now' ? '' : 'none';
     W.mm.gizmo.visible = W.mf.gizmo.visible = $('cGizmo').checked;
     W.mm.trail.visible = W.mf.trail.visible = $('cTrail').checked;
   }
@@ -620,6 +638,18 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     const vc = visCur, vp = visPrev || visCur;
     const L2 = (p, q) => [p[0] + (q[0] - p[0]) * a, p[1] + (q[1] - p[1]) * a];
     updateWorld(W.mm, qMM, interp(vp.gMM, vc.gMM, a)); updateWorld(W.mf, qMF, interp(vp.gMF, vc.gMF, a));
+    for (const [w, cur, prev] of [[W.mm, vc.fMM, vp.fMM], [W.mf, vc.fR, vp.fR]]) {
+      const on = !!cur && (ghostMode === 'rollout' || ghostMode === 'cont');
+      w.path.visible = on;
+      w.future.forEach((g, k) => { g.root.visible = on; if (on) placeRobot(g, interp(prev && prev.poses[k], cur.poses[k], a)); });
+      w.marks.forEach((m, k) => { m.visible = on; if (on) { const p = cur.path[[9, 19, 29][k]]; m.position.x = p[0]; m.position.y = p[1]; } });
+      if (on) {
+        const pos = w.pathGeo.attributes.position, root = w === W.mm ? vc.mmRoot : vc.rRoot;
+        pos.setXYZ(0, root[0], root[1], 0.015);
+        cur.path.forEach((p, i) => pos.setXYZ(i + 1, p[0], p[1], 0.015));
+        pos.needsUpdate = true; w.pathGeo.setDrawRange(0, cur.path.length + 1); w.path.computeLineDistances();
+      }
+    }
     // MM gizmo
     for (let k = 0; k < 3; k++) {
       const p = L2(vp.T[k], vc.T[k]), dir = L2(vp.D[k], vc.D[k]); gizS[k].position.set(p[0], p[1], 0.05);
@@ -653,6 +683,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   // URL options: ?scenario=0..3 starts a scenario; &speed=0.25 sets the time scale
   const qs = new URLSearchParams(location.search);
   if (qs.has('speed')) { timeScale = +qs.get('speed') || 1; $('sSpeed').value = String(timeScale); }
+  if (qs.has('ghost')) { ghostMode = qs.get('ghost'); $('sGhostMode').value = ghostMode; applyToggles(); }
   if (qs.has('rung')) setRung(qs.get('rung'));
   if (qs.has('scenario')) { $('sScen').value = qs.get('scenario'); startScenario(+qs.get('scenario')); }
   // ?ff=N fast-forwards N steps (e.g. to inspect a moment of a scenario); &pause pauses afterwards

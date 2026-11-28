@@ -126,7 +126,12 @@
     </select>
   </span>
   <span class="grp">
-    <label class="tg"><input type="checkbox" id="cGhost" checked> 고스트</label>
+    <select id="sGhostMode" title="고스트가 무엇을 보여줄지">
+      <option value="now">고스트: 현재 기준 프레임</option>
+      <option value="rollout">고스트: +0.33·0.66·1.0초 rollout 예측</option>
+      <option value="cont">고스트: +0.33·0.66·1.0초 데이터 연속</option>
+      <option value="off">고스트: 끄기</option>
+    </select>
     <label class="tg" title="MF의 고스트(최근접 DB 프레임)는 기준 프레임이 초당 ~27번 바뀝니다. 켜면 MM inertialization과 같은 half-life 0.075s로 표시만 평활합니다."><input type="checkbox" id="cGhostSmooth" checked> MF 고스트 평활</label>
     <label class="tg"><input type="checkbox" id="cGizmo" checked> 목표 궤적/방향</label>
     <label class="tg"><input type="checkbox" id="cTrail" checked> 발자취</label>
@@ -265,6 +270,13 @@
       <li>캐릭터 포즈는 DB 프레임이 아니라 <b>이웃 velocity 블렌드의 적분</b>입니다. 고스트는 최근접 DB 프레임(drift 대상)이고, ③의 청록 선이 그 거리 d(m, m̄)입니다. 최근접 이웃이 거의 매 프레임 다른 프레임으로 바뀌기 때문에(초당 약 27번, MM의 재생 프레임은 2.3번), 고스트는 기본적으로 0.075초 평활해서 보여줍니다. 상단 "MF 고스트 평활"을 끄면 원래의 깜빡임이 보입니다.</li>
       <li>④의 청록 영역은 이웃 가중치를 클립별로 합한 혼합 비율입니다. 한 클립에서 다른 클립으로 <b>섞이면서</b> 넘어갑니다.</li>
       <li>MF 설정에서 one-hot + δ=1 + "선택한 이웃"으로 바꾸면(greedy.html 1·2단계) MF가 "매 프레임 kNN 안에서 점프하는 MM"으로 바뀝니다.</li>
+    </ul>
+  </div>
+  <div class="panel" style="grid-column: 1 / -1"><h3 style="color:var(--ink)">고스트 종류</h3>
+    <ul>
+      <li><b>현재 기준 프레임</b>: MM(DB 재생형 단계 포함)은 지금 재생 중인 DB 프레임(inertialization 오프셋 제외), MF는 최근접 DB 상태 m̄(drift 대상)입니다. 몸과의 차이가 각각 "숨겨진 점프"와 "데이터에서 벗어난 정도"입니다.</li>
+      <li><b>rollout 예측</b>: 컨트롤러 상태를 복제해 <b>지금 명령을 그대로 유지하면</b> 0.33 / 0.66 / 1.0초 뒤 어떤 모습일지 시뮬레이션합니다. 두 방법 모두 결정론적이라 명령이 안 바뀌면 정확히 그대로 됩니다(검증: 오차 0). 바닥 점선은 예측된 root 경로, 작은 고리는 세 시점입니다. 계산이 무거우면 1·3·6 스텝마다 갱신합니다.</li>
+      <li><b>데이터 연속</b>: DB에서 다음 30프레임을 그대로 읽어 캐릭터 위치에 붙인 것입니다. MM에게는 <b>지금 재생 중인 클립의 계획</b>, 즉 검색 feature τ(i) 그 자체입니다. 다음 검색에서 점프하면 이 계획은 버려집니다. MF에게는 <b>주도 이웃의 클립</b>이지만, MF는 그 클립을 따라가겠다고 약속하지 않아서 실제 미래와 크게 다를 수 있습니다. MF는 미래를 궤적이 아니라 V(숫자 하나)로만 반영합니다.</li>
     </ul>
   </div>
   <div class="panel" style="grid-column: 1 / -1"><h3 style="color:var(--ink)">구현 메모</h3>
