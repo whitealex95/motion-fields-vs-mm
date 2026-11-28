@@ -1,0 +1,1 @@
+{"name": "fair", "label": "R = -(|\u03b8| + 0.6|v-v*| + 0.5|\u03b8_move|)  (\uae30\ubcf8)", "lambda_s": 0.6, "lambda_m": 0.5, "file": "mfV_fair.bin", "shape": [29620, 18, 3], "v_min": -471.6054382324219, "v_max": -17.81777572631836, "vi_iterations": 776, "vi_final_delta": 0.001983642578125}

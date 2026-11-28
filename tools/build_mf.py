@@ -13,7 +13,9 @@ Outputs (into the demo data dir):
   mf.json  -- parameters, array layout, parity samples for the JS feature code
   mf.bin   -- G: k-NN graph (uint16, n x KG), V: value table (uint16-quantised, n x 18 x 3)
 
-Usage: python3 -I build_mf.py <g1-data-dir> <out-dir>
+Usage: python3 -I build_mf.py <g1-data-dir> <out-dir> [all | name,name,... | merge]
+  Each variant writes mfV_<name>.bin + mfV_<name>.json as soon as it converges, so variants can run as
+  separate processes in parallel; every run (and `merge`) rewrites mf.bin + mf.json from the sidecars found.
 """
 import json, sys, time, os
 import numpy as np
@@ -22,13 +24,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mf_common import load_db, qrot, q_log, q_exp, qmul, qinv, wrap, segment_betas
 
 D_IN, D_OUT = sys.argv[1], sys.argv[2]
+WHICH = sys.argv[3] if len(sys.argv) > 3 else 'all'
 K = 15            # neighbourhood size (paper: k = 15)
 KG = 32           # k-NN graph degree used to generate next-state candidates
 DELTA = 0.1       # drift correction (paper: delta = 0.1)
 GAMMA = 0.99      # discount (paper: gamma = 0.99 at 30 Hz)
 NTH = 18          # heading bins (paper: 18)
 SPEEDS = [0.0, 1.1, 2.5]   # desired-speed bins: idle / walk / run (m/s, from data medians)
-LAMBDA_S = 0.6    # reward weight per m/s of speed error
 EPS = 1e-4        # added to d^2 in the similarity weights
 FPS = 30
 MAX_IT = 900
@@ -143,60 +145,77 @@ print(f'transitions done ({time.time()-t00:.1f}s)  mean next-state d={np.sqrt(np
 # ---- fitted value iteration on samples {DB states} x {theta bins} x {speed bins}
 binw = 2 * np.pi / NTH
 TH = -np.pi + (np.arange(NTH) + 0.5) * binw                       # bin centres
-SPEEDS_A = np.array(SPEEDS)
-# reward of taking action j from (i, theta_b, s): evaluated on the resulting heading error / speed
-thp = wrap(TH[None, None, :] - DYAW[..., None])                   # (n, K, NTH)
-R = -(np.abs(thp)[..., None] + LAMBDA_S * np.abs(SPD[..., None, None] - SPEEDS_A[None, None, None, :]))
-R = R.astype(np.float32)                                          # (n, K, NTH, NS)
-# fractional circular shift: theta' = theta_b - dyaw  ->  u = b - dyaw/binw
-shift = -DYAW / binw
+SPEEDS_A = np.array(SPEEDS); NS = len(SPEEDS)
+MOVING = (SPEEDS_A > 0).astype(np.float64)
+thp = wrap(TH[None, None, :] - DYAW[..., None])                   # heading error after the action (n, K, NTH)
+PHI = np.arctan2(vprime[..., 36], vprime[..., 35])                # movement direction in the root frame
+emov = wrap(TH[None, None, :] - PHI[..., None])                   # movement-direction error (n, K, NTH)
+shift = -DYAW / binw                                              # theta' = theta_b - dyaw -> u = b - dyaw/binw
 k0 = np.floor(shift).astype(np.int64); fr = (shift - k0).astype(np.float32)
-IDX0 = (np.arange(NTH)[None, None, :] + k0[..., None]) % NTH      # (n, K, NTH)
+IDX0 = ((np.arange(NTH)[None, None, :] + k0[..., None]) % NTH).astype(np.int32)
 IDX1 = (IDX0 + 1) % NTH
-NS = len(SPEEDS)
-V = (R.max(1) / (1 - GAMMA)).astype(np.float32) * 0.0            # start at zero (paper)
-NBN32 = NBN.astype(np.int32)
 IDX0r = IDX0[..., None].repeat(NS, -1); IDX1r = IDX1[..., None].repeat(NS, -1)
-for it in range(MAX_IT):
-    Vf = V.reshape(n, NTH * NS)
-    Gv = np.empty((n, K, NTH, NS), np.float32)
-    for a in range(0, n, 2048):
-        b = min(n, a + 2048)
-        Gv[a:b] = np.einsum('bak,bakd->bad', WN[a:b], Vf[NBN32[a:b]]).reshape(b - a, K, NTH, NS)
-    G0 = np.take_along_axis(Gv, IDX0r, 2)
-    G1 = np.take_along_axis(Gv, IDX1r, 2)
-    Gs = (1 - fr)[..., None, None] * G0 + fr[..., None, None] * G1
-    Q = R + GAMMA * Gs
-    Vn = Q.max(1)
-    diff = float(np.abs(Vn - V).max()); V = Vn
-    if it % 25 == 0 or diff < TOL:
-        pol = Q.argmax(1)
-        print(f'  it {it:4d}  max|dV|={diff:.4f}  V range [{V.min():.1f}, {V.max():.1f}]  ({time.time()-t00:.0f}s)', flush=True)
-    if diff < TOL: break
+NBN32 = NBN.astype(np.int32)
 
-# ---- export
+def reward(lambda_s, lambda_m):
+    R = -(np.abs(thp)[..., None] + lambda_s * np.abs(SPD[..., None, None] - SPEEDS_A[None, None, None, :])
+          + lambda_m * np.abs(emov)[..., None] * MOVING[None, None, None, :])
+    return R.astype(np.float32)                                   # (n, K, NTH, NS)
+
+def value_iteration(R, V0, tag):
+    V = V0.copy()
+    for it in range(MAX_IT):
+        Vf = V.reshape(n, NTH * NS)
+        Gv = np.empty((n, K, NTH, NS), np.float32)
+        for a in range(0, n, 2048):
+            b = min(n, a + 2048)
+            Gv[a:b] = np.einsum('bak,bakd->bad', WN[a:b], Vf[NBN32[a:b]]).reshape(b - a, K, NTH, NS)
+        Gs = (1 - fr)[..., None, None] * np.take_along_axis(Gv, IDX0r, 2) + fr[..., None, None] * np.take_along_axis(Gv, IDX1r, 2)
+        Vn = (R + GAMMA * Gs).max(1)
+        diff = float(np.abs(Vn - V).max()); V = Vn
+        if it % 50 == 0 or diff < TOL:
+            print(f'  [{tag}] it {it:4d}  max|dV|={diff:.4f}  V [{V.min():.1f}, {V.max():.1f}]  ({time.time()-t00:.0f}s)', flush=True)
+        if diff < TOL: break
+    return V, it + 1, diff
+
+# reward variants: default + sensitivity (lambda_s: speed error weight, lambda_m: movement-direction weight)
+VARIANTS = [
+    ('fair',    0.6, 0.5, 'R = -(|θ| + 0.6|v-v*| + 0.5|θ_move|)  (기본)'),
+    ('heading', 0.6, 0.0, 'R = -(|θ| + 0.6|v-v*|)  (이동 방향 항 없음, 이전 버전)'),
+    ('lm10',    0.6, 1.0, 'λ_m = 1.0 (이동 방향 강조)'),
+    ('ls03',    0.3, 0.5, 'λ_s = 0.3 (속도 약하게)'),
+    ('ls12',    1.2, 0.5, 'λ_s = 1.2 (속도 강하게)'),
+]
 os.makedirs(D_OUT, exist_ok=True)
-vmin, vmax = float(V.min()), float(V.max())
-Vq = np.round((V - vmin) / (vmax - vmin) * 65535).astype(np.uint16)
+todo = [] if WHICH == 'merge' else [v for v in VARIANTS if WHICH == 'all' or v[0] in WHICH.split(',')]
+for name, ls, lm, label in todo:
+    V, iters, diff = value_iteration(reward(ls, lm), np.zeros((n, NTH, NS), np.float32), name)
+    vmin, vmax = float(V.min()), float(V.max())
+    Vq = np.round((V - vmin) / (vmax - vmin) * 65535).astype(np.uint16)
+    fn = f'mfV_{name}.bin'; open(os.path.join(D_OUT, fn), 'wb').write(Vq.tobytes())
+    meta = {'name': name, 'label': label, 'lambda_s': ls, 'lambda_m': lm, 'file': fn, 'shape': list(Vq.shape),
+            'v_min': vmin, 'v_max': vmax, 'vi_iterations': iters, 'vi_final_delta': diff}
+    json.dump(meta, open(os.path.join(D_OUT, f'mfV_{name}.json'), 'w'))
+    print(f'wrote {fn}', flush=True)
+variants = []
+for name, *_ in VARIANTS:
+    sc = os.path.join(D_OUT, f'mfV_{name}.json')
+    if os.path.exists(sc): variants.append(json.load(open(sc)))
+
+# ---- export graph + metadata
 Gq = G.astype(np.uint16)
-blob = bytearray(); arrays = {}
-def put(name, arr):
-    global blob
-    while len(blob) % 8: blob += b'\0'
-    arrays[name] = {'dtype': str(arr.dtype), 'shape': list(arr.shape), 'offset': len(blob)}
-    blob += arr.tobytes()
-put('G', Gq); put('V', Vq)
-open(os.path.join(D_OUT, 'mf.bin'), 'wb').write(bytes(blob))
+open(os.path.join(D_OUT, 'mf.bin'), 'wb').write(Gq.tobytes())
 probe = [0, 1234, n // 2, n - 1]
 info = {
     'n': n, 'na': NA, 'k': K, 'kg': KG, 'delta': DELTA, 'gamma': GAMMA, 'n_theta': NTH, 'speeds': SPEEDS,
-    'lambda_s': LAMBDA_S, 'eps': EPS, 'fps': FPS, 'c_v': C_V, 'beta': [float(x) for x in beta],
-    'joint_names': jnames, 'dim': DIM, 'v_min': vmin, 'v_max': vmax, 'vi_iterations': it + 1,
-    'vi_final_delta': diff, 'arrays': arrays,
+    'eps': EPS, 'fps': FPS, 'c_v': C_V, 'beta': [float(x) for x in beta], 'joint_names': jnames, 'dim': DIM,
+    'arrays': {'G': {'dtype': 'uint16', 'shape': list(Gq.shape), 'offset': 0}},
+    'variants': variants, 'default_variant': 'fair',
+    'reward': 'R(s,a) = -(|wrap(θ - Δyaw)| + λ_s |speed - v*| + λ_m [v*>0] |wrap(θ - atan2(v_y, v_x))|)',
     'feature_layout': ['sqrt(beta)*dof (29)', 'sqrt(beta)*(dof+ddof) (29)', 'sqrt(.5)*[R(plr)ex, R(plr)ez] (6)',
                        'sqrt(.5)*pelvis_z (1)', 'c_v*[root vx, vy (m/s, local), yaw rate (rad/s)] (3)'],
     'parity': {'rows': probe, 'valid_global': [int(vidx[p]) for p in probe],
                'F': [[round(float(x), 6) for x in F[p]] for p in probe]},
 }
 json.dump(info, open(os.path.join(D_OUT, 'mf.json'), 'w'))
-print(f'wrote mf.bin ({len(blob)/1e6:.1f} MB) + mf.json  total {time.time()-t00:.0f}s', flush=True)
+print(f'wrote mf.bin + mf.json  total {time.time()-t00:.0f}s', flush=True)

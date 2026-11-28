@@ -48,14 +48,25 @@ sh demo/serve.sh          # then open http://localhost:8765/demo/
 
 Browsers cannot load ES modules or the data files from `file://`, hence the local server.
 
-## Rebuild the Motion Fields value function
+## Rebuild the Motion Fields value function / fair-comparison table
 
 ```sh
-python3 tools/build_mf.py demo/data demo/data   # numpy only, ~6 min: k-NN graph + fitted value iteration
+python3 tools/build_mf.py demo/data demo/data   # numpy only, ~15 min: k-NN graph + fitted value iteration
+node tools/eval.mjs 20 1                        # 20 random starts x 4 scenarios -> demo/data/eval.json
 ```
 
-Writes `demo/data/mf.bin` / `mf.json` (k=15, delta=0.1, gamma=0.99, 18 heading bins x 3 speed bins over the
-29,620 walk/run/push states).
+`build_mf.py` writes `mf.bin` (k-NN graph) and one value table per reward variant (`mfV_<name>.bin`;
+k=15, delta=0.1, gamma=0.99, 18 heading bins x 3 speed bins over the 29,620 walk/run/push states).
+Reward: `R = -(|heading err| + lambda_s |speed - v*| + lambda_m |movement-direction err|)`; default
+lambda_s=0.6, lambda_m=0.5, plus sensitivity variants.
+
+## Fair comparison
+
+Both controllers get the same command stream and the same speed targets (walk 1.1 / run 2.5 m/s);
+motionmatching-g1's original MM targets (2 / 5 m/s) are available as a toggle. Results are reported over
+random start frames and command timings (mean +- std), against the common targets, with heading and
+movement-direction errors. What is deliberately *not* matched is what is being compared: trajectory
+matching vs reward + value function, decision frequency/scope, and playback vs velocity integration.
 
 ## Credits
 
@@ -109,7 +120,8 @@ def public_index(s):
 def copy(rel, dst_rel=None):
     a, b = os.path.join(SRC, rel), os.path.join(DST, dst_rel or rel)
     os.makedirs(os.path.dirname(b), exist_ok=True)
-    (shutil.copytree if os.path.isdir(a) else shutil.copy2)(a, b)
+    if os.path.isdir(a): shutil.copytree(a, b, ignore=shutil.ignore_patterns('*.prev', '*.log', '.DS_Store'))
+    else: shutil.copy2(a, b)
 
 def main():
     if os.path.exists(DST):
@@ -121,7 +133,7 @@ def main():
     for rel in ['greedy.html', 'assets/notes.css', 'vendor/katex/katex.min.css', 'vendor/katex/katex.min.js',
                 'vendor/katex/contrib/auto-render.min.js', 'vendor/katex/README.md', 'vendor/katex/LICENSE',
                 'demo/index.html', 'demo/serve.sh', 'demo/js', 'demo/data', 'demo/vendor/three/three.module.js',
-                'tools/build_mf.py', 'tools/mf_common.py', 'tools/build_site.py']:
+                'tools/build_mf.py', 'tools/mf_common.py', 'tools/build_site.py', 'tools/eval.mjs']:
         copy(rel)
     os.makedirs(os.path.join(DST, 'vendor/katex/fonts'), exist_ok=True)
     for f in os.listdir(os.path.join(SRC, 'vendor/katex/fonts')):

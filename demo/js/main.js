@@ -7,18 +7,12 @@ import { MMController } from './mmctl.js';
 import { MFController } from './mfctl.js';
 import { fk } from './fk.js';
 import * as VZ from './viz.js';
+import { SCENARIOS, TARGETS, randomStarts, runTrial, summarize, fmt, mmAgent, mfAgent } from './evaluate.js';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const $ = (id) => document.getElementById(id);
 const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
 const DEG = 180 / Math.PI;
-
-const SCENARIOS = [
-  { name: '180° 반전 (달리기)', segs: [[2.5, 0, 2], [4.5, 180, 2]] },
-  { name: '90° 좌·우 (걷기)', segs: [[2.5, 0, 1], [3.5, 90, 1], [3.5, 0, 1], [3.5, -90, 1]] },
-  { name: '지그재그 ±60° (달리기)', segs: [[2.5, 0, 2], [2, 60, 2], [2, -60, 2], [2, 60, 2], [2, -60, 2]] },
-  { name: '정지 ↔ 출발', segs: [[2.5, 0, 2], [3, null, 0], [3, 0, 2], [3, null, 0], [3.5, 135, 1]] },
-];
 const GAIT_TXT = ['정지', '걷기', '달리기'];
 
 function loadDB(meta, buf) {
@@ -38,17 +32,21 @@ async function boot() {
     return;
   }
   const get = async (u, bin) => { const r = await fetch('./data/' + u); if (!r.ok) throw new Error(u + ' ' + r.status); return bin ? r.arrayBuffer() : r.json(); };
-  const [model, mmMeta, mmBin, meshMeta, meshBin, mfMeta, mfBin] = await Promise.all([
+  const [model, mmMeta, mmBin, meshMeta, meshBin, mfMeta, gBin] = await Promise.all([
     get('model.json'), get('mm.json'), get('mm.bin', 1), get('mesh.json'), get('mesh.bin', 1), get('mf.json'), get('mf.bin', 1)]);
+  const vCache = {};
+  const loadV = async (name) => { if (!vCache[name]) vCache[name] = await get(mfMeta.variants.find((v) => v.name === name).file, 1); return vCache[name]; };
+  const vDefault = await loadV(mfMeta.default_variant);
+  const evalData = await get('eval.json').catch(() => null);
   const A = loadDB(mmMeta, mmBin);
   const mm = new MMController(mmMeta, A);
-  const mf = new MFController(mmMeta, A, mfMeta, mfBin);
+  const mf = new MFController(mmMeta, A, mfMeta, gBin, vDefault);
   console.log('MF feature parity (max abs err vs python):', mf.parityErr);
   $('boot').style.display = 'none';
-  start({ model, mm, mf, meshMeta, meshBin, A });
+  start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, loadV, evalData });
 }
 
-function start({ model, mm, mf, meshMeta, meshBin, A }) {
+function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, loadV, evalData }) {
   const bodies = model.bodies, DT = mm.DT;
   const view = $('view');
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -161,7 +159,8 @@ function start({ model, mm, mf, meshMeta, meshBin, A }) {
   let curMM, prevMM, curMF, prevMF, ghostMM, ghostMF;
   const HIST = 12 * 30;
   let H;
-  function clearHist() { H = { t: [], eMM: [], eMF: [], sMM: [], sMF: [], tgMM: [], tgMF: [], off: [], drift: [], clipMM: [], mix: [], jump: [], marks: [], mmFrames: [], mfDom: [] }; }
+  function clearHist() { H = { t: [], eMM: [], eMF: [], mMM: [], mMF: [], sMM: [], sMF: [], tgMM: [], tgMF: [], off: [], drift: [], clipMM: [], mix: [], jump: [], marks: [], mmFrames: [], mfDom: [] }; }
+  let targetMode = 'fair';                     // 'fair': both target 1.1/2.5 m/s; 'orig': MM uses motionmatching-g1's 2/5 m/s
   clearHist();
   function pushH(k, v) { H[k].push(v); if (H[k].length > HIST) H[k].shift(); }
   let ringT = -1, flashT = -1;
@@ -222,9 +221,10 @@ function start({ model, mm, mf, meshMeta, meshBin, A }) {
   // ---- step ----
   function mmVel(cmd) {
     if (!cmd.dir || cmd.gait === 0) return [0, 0, 0];
-    const s = cmd.gait === 2 ? mm.MAX_SPEED : mm.MAX_SPEED * mm.WALK_SCALE;
+    const s = TARGETS[targetMode][cmd.gait];
     return [cmd.dir[0] * s, cmd.dir[1] * s, 0];
   }
+  const moveErr = (v) => Math.hypot(v[0], v[1]) > 0.3 ? Math.abs(wrap(desYaw - Math.atan2(v[1], v[0]))) * DEG : null;
   function simStep() {
     const cmd = scen ? scenarioCommand() : keyboardCommand();
     if (cmd.dir) desYaw = Math.atan2(cmd.dir[1], cmd.dir[0]);
@@ -238,6 +238,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A }) {
     ghostMM = mm.qpos(false); ghostMF = mf.ghostQpos(mf.diag.nearestG);
     pushH('t', simT);
     pushH('eMM', Math.abs(wrap(desYaw - mm.rootYaw)) * DEG); pushH('eMF', Math.abs(wrap(desYaw - mf.rootYaw)) * DEG);
+    pushH('mMM', cmd.gait > 0 ? moveErr(mm.rootVel) : null); pushH('mMF', cmd.gait > 0 ? moveErr(mf.velWorld) : null);
     pushH('sMM', mm.speed); pushH('sMF', mf.speed);
     pushH('tgMM', Math.hypot(...mmVel(cmd))); pushH('tgMF', mf.speeds[cmd.gait]);
     pushH('off', mm.offsetNorm); pushH('drift', mf.diag.nearestD);
@@ -293,6 +294,57 @@ function start({ model, mm, mf, meshMeta, meshBin, A }) {
   }
   applyToggles();
 
+  // ---- fairness controls: speed targets + MF reward variant ----
+  $('sTarget').onchange = (e) => { targetMode = e.target.value; };
+  $('sVariant').innerHTML = mfMeta.variants.map((v) => `<option value="${v.name}">${v.label}</option>`).join('');
+  $('sVariant').value = mf.variant.name;
+  $('sVariant').onchange = async (e) => {
+    const meta = mfMeta.variants.find((v) => v.name === e.target.value);
+    mf.setVariant(meta, await loadV(meta.name));
+  };
+
+  // ---- batch evaluation (random starts, current settings) ----
+  let mmB = null, mfB = null, batchRunning = false;
+  async function runBatch() {
+    if (batchRunning) return; batchRunning = true; $('bBatch').disabled = true;
+    const sc = SCENARIOS[+$('sScen').value], N = 20, seed = 1 + Math.floor(Math.random() * 1e6);
+    const starts = randomStarts(A, N, seed);
+    mmB = mmB || new MMController(mmMeta, A);
+    Object.assign(mmB, { SEARCH_TIME: mm.SEARCH_TIME, INERT: mm.INERT, CURRENT_BIAS: mm.CURRENT_BIAS });
+    const vBuf = await loadV(mf.variant.name);
+    mfB = mfB || new MFController(mmMeta, A, mfMeta, gBin, vBuf);
+    mfB.setVariant(mf.variant, vBuf);
+    Object.assign(mfB, { policy: mf.policy, oneHot: mf.oneHot, pullChosen: mf.pullChosen, delta: mf.delta });
+    const agMM = mmAgent(mmB, TARGETS[targetMode]), agMF = mfAgent(mfB), tMM = [], tMF = [];
+    for (let i = 0; i < N; i++) {
+      $('batchStatus').textContent = `실행 중 ${i + 1}/${N}…`;
+      await new Promise((r) => setTimeout(r, 0));
+      tMM.push(runTrial(agMM, sc, starts[i])); tMF.push(runTrial(agMF, sc, starts[i]));
+    }
+    const a = summarize(tMM), b = summarize(tMF);
+    const rows = [['heading 응답 (s)', 'heading', 2], ['이동 방향 응답 (s)', 'move', 2], ['정지 응답 (s)', 'stop', 2], ['출발 응답 (s)', 'start', 2],
+      ['정상상태 heading 오차 (°)', 'hErr', 1], ['정상상태 이동 방향 오차 (°)', 'mErr', 1], ['정상상태 속도 오차 (m/s)', 'sErr', 2]];
+    $('batchTable').innerHTML = '<tr><th>지표 (평균±표준편차, 괄호 = 도달률)</th><th>Motion Matching</th><th>Motion Fields</th></tr>' +
+      rows.filter(([, k]) => a[k].total || b[k].total).map(([lbl, k, d]) => `<tr><td>${lbl}</td><td class="mm">${fmt(a[k], d)}</td><td class="mf">${fmt(b[k], d)}</td></tr>`).join('');
+    $('batchStatus').textContent = `${sc.name} · ${N}회 · seed ${seed} · 목표 속도 ${targetMode === 'fair' ? '공정(1.1/2.5)' : 'MM 원본(2/5)'} · MF ${mf.variant.name}/${mf.policy}`;
+    batchRunning = false; $('bBatch').disabled = false;
+  }
+  $('bBatch').onclick = runBatch;
+
+  // ---- precomputed fair comparison (tools/eval.mjs) ----
+  if (evalData) {
+    const sn = evalData.meta.scenarios, cfgs = evalData.configs;
+    const cls = (c) => (c.group === 'MM' ? 'mm' : 'mf') + (c.id === 'mm_fair' || c.id === 'mf_fair' ? ' def' : '');
+    $('evalA').innerHTML = '<tr><th>설정</th>' + sn.map((s) => `<th>${s}</th>`).join('') + '</tr>' +
+      cfgs.map((c) => `<tr class="${cls(c)}"><td>${c.label}</td>` + sn.map((s) => `<td>${fmt(c.results[s].heading)}</td>`).join('') + '</tr>').join('');
+    const avg = (c, k) => { const v = sn.map((s) => c.results[s][k]).filter((x) => x.total && isFinite(x.mean)); return v.length ? v.reduce((p, x) => p + x.mean, 0) / v.length : NaN; };
+    const last = sn[sn.length - 1];
+    $('evalB').innerHTML = '<tr><th>설정</th><th>출발 응답 (s)</th><th>정지 응답 (s)</th><th>이동 방향 응답 (s)</th><th>heading 오차 (°)</th><th>이동 방향 오차 (°)</th><th>속도 오차 (m/s)</th></tr>' +
+      cfgs.map((c) => `<tr class="${cls(c)}"><td>${c.label}</td><td>${fmt(c.results[last].start)}</td><td>${fmt(c.results[last].stop)}</td>` +
+        `<td>${avg(c, 'move').toFixed(2)}</td><td>${avg(c, 'hErr').toFixed(1)}</td><td>${avg(c, 'mErr').toFixed(1)}</td><td>${avg(c, 'sErr').toFixed(2)}</td></tr>`).join('');
+    $('evalMeta').textContent = `${evalData.meta.n}회 × ${sn.length} 시나리오 · seed ${evalData.meta.seed} · ${evalData.meta.date} · ${evalData.meta.note}`;
+  } else $('evalMeta').textContent = 'eval.json 없음 (node tools/eval.mjs로 생성)';
+
   // ---- inspectors ----
   const SC = Array.from(A.search_clips), starts = A.starts, stops = A.stops;
   const fic = (g) => g - starts[A.clip_id[g]];
@@ -308,7 +360,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A }) {
     const chosen = d.chosen >= 0 ? d.acts.find((a) => a.j === d.chosen) : d.acts[0];
     $('mfStats').textContent =
       `최근접 ${lbl(d.nearestG)} (d=${d.nearestD.toFixed(3)})   속도 ${mf.speed.toFixed(2)} m/s   heading 오차 ${H.eMF.at(-1).toFixed(0)}°\n` +
-      `θc ${(d.theta * DEG).toFixed(0)}°   선택 ${d.chosen >= 0 ? `a(j=${d.chosen}: ${lbl(d.nbG[d.chosen])})` : 'passive a=w'}   R ${chosen.R.toFixed(3)}  γV ${chosen.gV.toFixed(2)}  Q ${chosen.Q.toFixed(2)}`;
+      `θc ${(d.theta * DEG).toFixed(0)}°   선택 ${d.chosen >= 0 ? `a(j=${d.chosen}: ${lbl(d.nbG[d.chosen])})` : 'passive a=w'}   R ${chosen.R.toFixed(3)}  γV ${chosen.gV.toFixed(2)}  Q ${chosen.Q.toFixed(2)}   [V: ${mf.variant.name}]`;
     $('hudMM').textContent = `${lbl(mm.animFrame)}\n${mm.speed.toFixed(2)} m/s  err ${H.eMM.at(-1).toFixed(0)}°\n오프셋 ${mm.offsetNorm.toFixed(2)}`;
     $('hudMF').textContent = `최근접 ${lbl(d.nearestG)}\n${mf.speed.toFixed(2)} m/s  err ${H.eMF.at(-1).toFixed(0)}°\ndrift ${d.nearestD.toFixed(2)}`;
 
@@ -402,8 +454,9 @@ function start({ model, mm, mf, meshMeta, meshBin, A }) {
     const L = 46, R = 12, gap = 18, tMax = Math.max(10, simT), tMin = tMax - 10;
     const ph = [(h - 3 * gap - 30) * 0.3, (h - 3 * gap - 30) * 0.24, (h - 3 * gap - 30) * 0.24, (h - 3 * gap - 30) * 0.22];
     let y = 6; const pw = w - L - R;
-    VZ.drawSeries(ctx, L, y, pw, ph[0], [{ t: H.t, v: H.eMM, color: VZ.MM_COLOR }, { t: H.t, v: H.eMF, color: VZ.MF_COLOR }],
-      { tMin, tMax, yMin: 0, yMax: 180, unit: '°', title: '① |heading 오차|', marks: H.marks });
+    VZ.drawSeries(ctx, L, y, pw, ph[0], [{ t: H.t, v: H.mMM, color: VZ.MM_COLOR, dash: [2, 3], width: 1.1 }, { t: H.t, v: H.mMF, color: VZ.MF_COLOR, dash: [2, 3], width: 1.1 },
+      { t: H.t, v: H.eMM, color: VZ.MM_COLOR }, { t: H.t, v: H.eMF, color: VZ.MF_COLOR }],
+      { tMin, tMax, yMin: 0, yMax: 180, unit: '°', title: '① |heading 오차| (실선) · |이동 방향 오차| (점선, 이동 중일 때만)', marks: H.marks });
     y += ph[0] + gap;
     VZ.drawSeries(ctx, L, y, pw, ph[1], [{ t: H.t, v: H.tgMM, color: VZ.MM_COLOR, dash: [4, 4], width: 1 }, { t: H.t, v: H.tgMF, color: VZ.MF_COLOR, dash: [4, 4], width: 1 },
       { t: H.t, v: H.sMM, color: VZ.MM_COLOR }, { t: H.t, v: H.sMF, color: VZ.MF_COLOR }],
@@ -491,6 +544,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A }) {
   // ?ff=N fast-forwards N steps (e.g. to inspect a moment of a scenario); &pause pauses afterwards
   if (qs.has('ff')) { for (let i = 0; i < (+qs.get('ff') || 0); i++) simStep(); }
   if (qs.has('pause') && playing) togglePlay();
+  if (qs.has('batch')) runBatch();                       // ?batch runs the random-20 evaluation on load
 }
 
 boot().catch((e) => { $('bootMsg').textContent = '오류: ' + e.message; console.error(e); });

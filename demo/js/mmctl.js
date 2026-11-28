@@ -67,8 +67,8 @@ export class MMController {
   pelvLocalAng(f) { return this._row(this.A.pelvLocalAng, 3, f); }
   clipOf(f) { return this.A.clip_id[f]; }
 
-  reset() {
-    const sf = Math.min(this.stops[0] - 1, this.starts[0] + 30);
+  reset(startFrame) {
+    const sf = startFrame ?? Math.min(this.stops[0] - 1, this.starts[0] + 30);
     this.animRange = this.clipOf(sf); this.animFrame = sf;
     this.rootPos = this.simPos(sf); this.rootVel = [0, 0, 0]; this.rootAcc = [0, 0, 0]; this.rootAng = [0, 0, 0];
     this.rootYaw = this.simTheta(sf); this.rootRot = quat.yaw(this.rootYaw);

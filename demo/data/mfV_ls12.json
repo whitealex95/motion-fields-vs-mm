@@ -1,0 +1,1 @@
+{"name": "ls12", "label": "\u03bb_s = 1.2 (\uc18d\ub3c4 \uac15\ud558\uac8c)", "lambda_s": 1.2, "lambda_m": 0.5, "file": "mfV_ls12.bin", "shape": [29620, 18, 3], "v_min": -620.9080810546875, "v_max": -18.06711196899414, "vi_iterations": 808, "vi_final_delta": 0.001953125}

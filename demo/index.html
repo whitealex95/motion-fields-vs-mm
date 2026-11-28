@@ -58,6 +58,17 @@
   #series { padding: 0 14px 12px; }
   #series .panel { padding: 10px 12px; }
   #results { padding: 0 14px 12px; display: none; }
+  #fair { padding: 0 14px 12px; }
+  .fairgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; font-size: 13px; color: #cfcbc2; line-height: 1.55; }
+  .fairgrid ul { margin: 4px 0; padding-left: 18px; } .fairgrid li { margin: 3px 0; }
+  .fairgrid b.ok { color: #8fd18a; } .fairgrid b.inh { color: var(--warn); }
+  .scroll { overflow-x: auto; }
+  .findings { margin-top: 12px; background: var(--panel2); border-radius: 8px; padding: 8px 12px; font-size: 13px; color: #cfcbc2; line-height: 1.6; }
+  .findings ul { margin: 4px 0; padding-left: 18px; }
+  table.evt td, table.evt th { white-space: nowrap; font-size: 12.5px; }
+  table.evt tr.mm td:first-child { color: var(--mm); } table.evt tr.mf td:first-child { color: var(--mf); }
+  table.evt tr.def td { font-weight: 700; background: #24231f; }
+  @media (max-width: 900px) { .fairgrid { grid-template-columns: minmax(0, 1fr); } }
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
   th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; }
   th { color: var(--muted); font-weight: 600; }
@@ -98,6 +109,12 @@
       <option value="3">시나리오: 정지 ↔ 출발</option>
     </select>
     <button id="bScen" class="primary">▶ 시나리오 실행</button>
+  </span>
+  <span class="grp">
+    <select id="sTarget" title="명령 → 목표 속도">
+      <option value="fair">목표 속도: 공정 (둘 다 걷기 1.1 · 달리기 2.5 m/s)</option>
+      <option value="orig">목표 속도: MM 원본 (MM 2 · 5 m/s, MF 1.1 · 2.5)</option>
+    </select>
   </span>
   <span class="grp">
     <label class="tg"><input type="checkbox" id="cGhost" checked> 고스트</label>
@@ -152,13 +169,14 @@
     <div class="cap"><span>이번 프레임 출처 클립 혼합</span><i>Σ a<sub>l</sub> (클립별)</i></div>
     <canvas id="mfMix" style="height:22px"></canvas>
     <details class="settings"><summary>MF 설정 (greedy.html의 단계 재현)</summary>
+      <div class="row"><span>reward / V</span><select id="sVariant"></select><span></span></div>
       <div class="row"><span>policy</span><select id="sPolicy"><option value="value">value: R + γV (논문)</option><option value="greedy">greedy: R만 (π_G)</option><option value="passive">passive: a = w</option></select><span></span></div>
       <div class="row"><span>action 집합</span><select id="sAct"><option value="convex">convex a⁽ʲ⁾ (논문 eq.8)</option><option value="onehot">one-hot e_j (1단계)</option></select><span></span></div>
       <div class="row"><span>drift δ</span><input type="range" id="rDelta" min="0" max="1" step="0.01"><span class="val" id="vDelta"></span></div>
       <div class="row"><span>pull 대상</span><select id="sPull"><option value="nearest">최근접 m̄ (논문)</option><option value="chosen">선택한 이웃 j (2단계)</option></select><span></span></div>
       <div class="presets"><button id="pMF">MF 기본값 (논문)</button><button id="pMF2MM">MF → "매 프레임 MM" (1+2단계)</button></div>
-      <div class="note">V는 기본 설정(δ=0.1, convex action, k=15)으로 오프라인 학습됐습니다(<code>tools/build_mf.py</code>, 765회 반복). 설정을 바꾸면 V는 그대로라 근사가 됩니다.</div>
-      <div class="note">"MF → 매 프레임 MM" 모드에서는 캐릭터가 항상 정확히 DB 프레임 위에 있습니다(<code>m<sub>t+1</sub> = m<sub>j+1</sub></code>). 하지만 매 프레임 15개 이웃 중 하나로 옮겨 다니고(달리기 8초 테스트에서 240프레임 중 229번 비연속), inertialization도 없어서 떨림이 그대로 보입니다. MM이 7단계(N프레임마다 결정 + current bias)와 inertialization을 두는 이유가 여기서 보입니다.</div>
+      <div class="note">각 reward 변형마다 V를 따로 오프라인 학습했습니다(<code>tools/build_mf.py</code>, δ=0.1, convex action, k=15). policy·action·δ·pull 설정을 바꾸면 V는 그대로라 근사가 됩니다.</div>
+      <div class="note">"MF → 매 프레임 MM" 모드에서는 캐릭터가 항상 정확히 DB 프레임 위에 있습니다(<code>m<sub>t+1</sub> = m<sub>j+1</sub></code>). 하지만 매 프레임 15개 이웃 중 하나로 옮겨 다니고(달리기 8초 테스트에서 240프레임 중 227번 비연속), inertialization도 없어서 떨림이 그대로 보입니다. MM이 7단계(N프레임마다 결정 + current bias)와 inertialization을 두는 이유가 여기서 보입니다.</div>
     </details>
   </div>
 </section>
@@ -166,6 +184,45 @@
 <section id="series"><div class="panel">
   <div class="cap" style="margin-top:0"><span>최근 10초: ① heading 오차 ② 속도 ③ 연속성 처리량 ④ 출처 클립</span><i>점선 = 명령 변경</i></div>
   <canvas id="ts" style="height:360px"></canvas>
+</div></section>
+
+<section id="fair"><div class="panel">
+  <h3 style="color:var(--ink);margin:2px 0 8px">공정 비교</h3>
+  <div class="fairgrid">
+    <div><b class="ok">맞춘 것</b>
+      <ul>
+        <li>같은 명령 스트림(방향 + 정지/걷기/달리기)과 같은 <b>목표 속도</b>(걷기 1.1 · 달리기 2.5 m/s, 데이터 중앙값 기준). motionmatching-g1 원래 값(2/5 m/s)은 위 선택으로 켤 수 있습니다.</li>
+        <li>같은 정보: MM의 궤적 query처럼 MF reward에도 <b>이동 방향</b> 항(λ<sub>m</sub>)을 넣었습니다. R = −(|θ| + λ<sub>s</sub>|v−v*| + λ<sub>m</sub>|θ<sub>move</sub>|).</li>
+        <li>같은 평가: 무작위 시작 프레임 + 무작위 명령 시점 20회의 평균±표준편차. 오차는 모두 공통 목표 기준입니다. heading 오차와 이동 방향 오차를 함께 봅니다.</li>
+        <li>튜닝 비대칭 확인: MF reward 가중치 변형 4개, MM 검색 간격 변형 2개로 민감도를 함께 보고합니다.</li>
+      </ul></div>
+    <div><b class="inh">일부러 맞추지 않은 것 (방법 자체의 차이)</b>
+      <ul>
+        <li>명령이 들어가는 형태: MM은 spring이 만든 1초 궤적과의 거리, MF는 reward + 학습한 V.</li>
+        <li>결정 빈도와 범위: MM은 0.15초마다 DB 전체 검색, MF는 매 프레임 kNN 15개 안에서 선택.</li>
+        <li>포즈 생성: MM은 DB 재생 + inertialization, MF는 velocity 블렌드 적분 + drift 보정.</li>
+      </ul>
+      <div class="note">남은 비대칭: MM의 feature 가중치와 spring은 motionmatching-g1에서 튜닝된 값입니다. MF는 이 데모용 첫 설정이고, 아래 민감도 표 정도의 탐색만 했습니다.</div>
+    </div>
+  </div>
+  <div class="cap"><span>무작위 20회 평가 (지금 선택한 시나리오 · 현재 설정)</span><i id="batchStatus">실행 전</i></div>
+  <div style="margin:4px 0 8px"><button id="bBatch" class="primary">▶ 무작위 20회 평가</button></div>
+  <table id="batchTable"></table>
+  <div class="cap" style="margin-top:16px"><span>사전 계산: heading 응답 시간 (s) · 설정별 민감도</span><i>평균±표준편차 · 괄호 = 10° 이내 도달률</i></div>
+  <div class="scroll"><table id="evalA" class="evt"></table></div>
+  <div class="cap"><span>사전 계산: 출발·정지 응답, 이동 방향 응답, 정상상태 오차 (공통 목표 기준, 4개 시나리오 평균)</span><i>굵은 행 = 기본 설정</i></div>
+  <div class="scroll"><table id="evalB" class="evt"></table></div>
+  <div class="note" id="evalMeta"></div>
+  <div class="findings">
+    <b>읽는 법 (seed 1, 20회 기준)</b>
+    <ul>
+      <li><b>목표 속도를 맞추면 MM의 속도 오차가 0.97 → 0.14 m/s로 줄어듭니다.</b> 첫 버전의 "MM 원본 목표 속도" 비교는 MM이 목표보다 훨씬 빨리 달리는 상태였습니다.</li>
+      <li>공정 조건에서도 회전 응답은 MM이 0.1–0.2초 빠르고, 정상상태 오차도 MM이 더 작습니다(heading 4.4° vs 9.7°). MF 논문이 motion graph보다 빠르다고 보인 결과가 이 데이터의 MM 상대로는 재현되지 않습니다.</li>
+      <li>MF의 가장 큰 약점은 <b>정지 → 출발</b>입니다(3초 안에 0.8 m/s 도달 55%). action이 현재 상태의 kNN 볼록결합이라, 서 있는 상태에서는 서 있는 이웃들의 velocity만 섞을 수 있습니다. MM은 달리기 시작 프레임으로 바로 점프합니다. 두 방법의 구조 차이가 그대로 드러나는 지점입니다.</li>
+      <li>이동 방향 항(λ<sub>m</sub>)을 넣으면 MF의 이동 방향 오차가 15.9° → 9.2°(λ<sub>m</sub>=0.5) → 7.3°(λ<sub>m</sub>=1)로 줄어듭니다. MF 안에서는 λ<sub>s</sub>=0.3이 가장 균형이 좋아서(출발 0.21초, heading 오차 6.6°) MM과의 격차가 줄어듭니다. 다만 정지 도달률이 73%로 떨어집니다.</li>
+      <li>V를 빼면(greedy) heading 오차가 80°대로 무너집니다. MF에 V가 필수라는 논문의 주장이 G1 데이터에서도 확인됩니다.</li>
+    </ul>
+  </div>
 </div></section>
 
 <section id="results"><div class="panel">
@@ -192,7 +249,7 @@
   </div>
   <div class="panel" style="grid-column: 1 / -1"><h3 style="color:var(--ink)">구현 메모</h3>
     <p>데이터와 G1 메쉬, FK, MM 로직은 <a href="https://jhkim.me/motionmatching-g1/" target="_blank">motionmatching-g1</a>의 것을 그대로 씁니다(점프 스킬 J는 제외). MF는 같은 DB의 walk/run/push 6개 클립(29,620개 상태)에서 논문 수식대로 구현했습니다: k=15, δ=0.1, γ=0.99, heading 18칸 × 목표 속도 3칸(정지 0 / 걷기 1.1 / 달리기 2.5 m/s). 거리 d는 eq.1처럼 뼈 길이로 가중한 현재·다음 관절각, 골반 자세, root 속도를 씁니다. root 속도 가중치만 논문과 달리 분산의 1/3이 되도록 맞췄습니다.</p>
-    <p>두 방법은 같은 명령(방향 + 정지/걷기/달리기)을 받지만, 목표 속도는 각자의 원래 정의를 따릅니다. MM은 motionmatching-g1의 desired velocity(달리기 5 m/s, 걷기 2 m/s)를 쓰고, MF는 reward의 목표 속도(2.5 / 1.1 m/s)를 씁니다. 방향키(바라보는 방향 따로 지정)는 MF의 task에 없어서 쓰지 않습니다. 발 미끄럼 IK는 양쪽 모두 적용하지 않았습니다.</p>
+    <p>두 방법은 같은 명령(방향 + 정지/걷기/달리기)과 같은 목표 속도(기본: 걷기 1.1 · 달리기 2.5 m/s)를 받습니다. 첫 버전은 MM에 motionmatching-g1 원래 값(2 · 5 m/s)을 줘서 MM이 "걷기"에서도 달리기 클립을 골랐고, 비교가 공정하지 않았습니다. 지금은 위의 "목표 속도" 선택에서 원래 값으로 돌릴 수 있습니다. MF reward에는 MM의 궤적 query와 같은 정보를 주려고 이동 방향 항을 넣었습니다. 방향키(바라보는 방향 따로 지정)는 MF의 task에 없어서 쓰지 않습니다. 발 미끄럼 IK는 양쪽 모두 적용하지 않았습니다.</p>
   </div>
 </section>
 

@@ -37,11 +37,11 @@ function qexp(r) {
 function qnorm(q) { const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return [q[0] / n, q[1] / n, q[2] / n, q[3] / n]; }
 
 export class MFController {
-  constructor(mmMeta, A, mfMeta, mfBuf) {
+  constructor(mmMeta, A, mfMeta, gBuf, vBuf) {
     this.A = A; this.P = mfMeta;
     this.K = mfMeta.k; this.KG = mfMeta.kg; this.DIM = mfMeta.dim; this.NTH = mfMeta.n_theta;
     this.speeds = mfMeta.speeds; this.NS = this.speeds.length;
-    this.gamma = mfMeta.gamma; this.lambdaS = mfMeta.lambda_s; this.eps = mfMeta.eps; this.cv = mfMeta.c_v;
+    this.gamma = mfMeta.gamma; this.eps = mfMeta.eps; this.cv = mfMeta.c_v;
     this.sb = Float32Array.from(mfMeta.beta, Math.sqrt);
     this.clipNames = mmMeta.clip_names; this.starts = A.starts; this.stops = A.stops;
     this.searchClips = Array.from(A.search_clips);
@@ -83,13 +83,10 @@ export class MFController {
       this._feat(A.dof.subarray(g * 29, g * 29 + 29), this.plr(g), A.pelvLocalPos[g * 3 + 2], tmpV, this.F, i * this.DIM);
       let s = 0; for (let j = 0; j < this.DIM; j++) { const x = this.F[i * this.DIM + j]; s += x * x; } this.sq[i] = s;
     }
-    // graph + value table
-    const gh = mfMeta.arrays.G, vh = mfMeta.arrays.V;
-    this.G = new Uint16Array(mfBuf, gh.offset, gh.shape[0] * gh.shape[1]);
-    const Vq = new Uint16Array(mfBuf, vh.offset, vh.shape[0] * vh.shape[1] * vh.shape[2]);
-    this.V = new Float32Array(Vq.length);
-    const vr = (mfMeta.v_max - mfMeta.v_min) / 65535;
-    for (let i = 0; i < Vq.length; i++) this.V[i] = mfMeta.v_min + Vq[i] * vr;
+    // graph + value table (reward variant)
+    const gh = mfMeta.arrays.G;
+    this.G = new Uint16Array(gBuf, gh.offset, gh.shape[0] * gh.shape[1]);
+    this.setVariant(mfMeta.variants.find((v) => v.name === mfMeta.default_variant), vBuf);
     // parity check against python features
     let maxErr = 0;
     mfMeta.parity.rows.forEach((row, r) => {
@@ -99,6 +96,15 @@ export class MFController {
 
     this.stamp = new Int32Array(this.n); this.stampId = 1;
     this.reset();
+  }
+
+  // switch the value table + reward weights (V was learned offline for exactly these weights)
+  setVariant(meta, vBuf) {
+    const Vq = new Uint16Array(vBuf);
+    if (Vq.length !== this.n * this.NTH * this.NS) throw new Error('value table size mismatch');
+    const V = new Float32Array(Vq.length), vr = (meta.v_max - meta.v_min) / 65535;
+    for (let i = 0; i < Vq.length; i++) V[i] = meta.v_min + Vq[i] * vr;
+    this.V = V; this.variant = meta; this.lambdaS = meta.lambda_s; this.lambdaM = meta.lambda_m;
   }
 
   plr(g) { const o = g * 4, a = this.A.pelvLocalRot; return [a[o], a[o + 1], a[o + 2], a[o + 3]]; }
@@ -125,7 +131,7 @@ export class MFController {
     this.v = Float32Array.from(this.vel.subarray(g * VD, g * VD + VD));
     this.desiredYaw = this.rootYaw;
     this.diag = null;
-    this.speed = 0;
+    this.speed = 0; this.velWorld = [0, 0];
   }
 
   // k-NN of a feature vector over all DB states (exact) -> {idx (valid ids), d2}
@@ -238,7 +244,8 @@ export class MFController {
       const dyaw = it.vp[37];
       const spd = Math.hypot(it.vp[35], it.vp[36]) * FPS;
       const th2 = wrap(theta - dyaw);
-      const R = -(Math.abs(th2) + this.lambdaS * Math.abs(spd - sDes));
+      const emov = sDes > 0 ? Math.abs(wrap(theta - Math.atan2(it.vp[36], it.vp[35]))) : 0;   // movement-direction error
+      const R = -(Math.abs(th2) + this.lambdaS * Math.abs(spd - sDes) + this.lambdaM * emov);
       let Vn = 0;
       if (this.policy === 'value') {
         const nn2 = this._knnLocal(it.feat, nbV, K);
@@ -252,6 +259,7 @@ export class MFController {
     // 4) apply
     const vp = it.vp;
     const c = Math.cos(this.rootYaw), s = Math.sin(this.rootYaw);
+    this.velWorld = [(c * vp[35] - s * vp[36]) * FPS, (s * vp[35] + c * vp[36]) * FPS];
     this.rootPos = [this.rootPos[0] + c * vp[35] - s * vp[36], this.rootPos[1] + s * vp[35] + c * vp[36], 0];
     this.rootYaw = wrap(this.rootYaw + vp[37]);
     this.dof = it.dof; this.plp = it.plp; this.plrq = it.plr; this.v = it.yp; this.speed = ch.spd;

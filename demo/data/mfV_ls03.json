@@ -1,0 +1,1 @@
+{"name": "ls03", "label": "\u03bb_s = 0.3 (\uc18d\ub3c4 \uc57d\ud558\uac8c)", "lambda_s": 0.3, "lambda_m": 0.5, "file": "mfV_ls03.bin", "shape": [29620, 18, 3], "v_min": -396.9516296386719, "v_max": -17.68797492980957, "vi_iterations": 756, "vi_final_delta": 0.001983642578125}

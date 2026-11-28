@@ -1,0 +1,1 @@
+{"name": "lm10", "label": "\u03bb_m = 1.0 (\uc774\ub3d9 \ubc29\ud5a5 \uac15\uc870)", "lambda_s": 0.6, "lambda_m": 1.0, "file": "mfV_lm10.bin", "shape": [29620, 18, 3], "v_min": -504.6761169433594, "v_max": -17.817853927612305, "vi_iterations": 777, "vi_final_delta": 0.001983642578125}
