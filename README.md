@@ -24,12 +24,20 @@ Browsers cannot load ES modules or the data files from `file://`, hence the loca
 ```sh
 python3 tools/build_mf.py demo/data demo/data   # numpy only, ~15 min: k-NN graph + fitted value iteration
 node tools/eval.mjs 20 1                        # 20 random starts x 4 scenarios -> demo/data/eval.json
+node tools/ladder.mjs 20 1                      # MF -> MM ladder (greedy.html steps) -> demo/data/ladder.json
 ```
 
 `build_mf.py` writes `mf.bin` (k-NN graph) and one value table per reward variant (`mfV_<name>.bin`;
 k=15, delta=0.1, gamma=0.99, 18 heading bins x 3 speed bins over the 29,620 walk/run/push states).
 Reward: `R = -(|heading err| + lambda_s |speed - v*| + lambda_m |movement-direction err|)`; default
 lambda_s=0.6, lambda_m=0.5, plus sensitivity variants.
+
+## MF -> MM ladder
+
+The demo's right panel can switch through controllers that apply the greedy.html steps one by one
+(`demo/js/ladder.js`): one-hot + snap, DB playback + inertialization, commit every 0.15 s, trajectory cost
+inside the k-NN set, and finally global candidates, which reproduces MM frame-for-frame. Side branches use
+MF's learned V inside MM's global search (with/without a pose-continuity penalty).
 
 ## Fair comparison
 

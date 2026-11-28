@@ -111,6 +111,37 @@ export class MMController {
     return { pose: p, traj: t, total: p + t };
   }
 
+  // one decision: compare 'keep playing' with the best DB frames and jump if better (overridable)
+  _search() {
+    const X = this.X, H = this.H;
+    const Xq = this._runtimeFeatures(quat.yaw(this.rootYaw));
+    const cur = this.animFrame, curValid = cur < this.stops[this.animRange] - H;
+    const curParts = curValid ? this._parts(Xq, cur) : null;
+    const curScore = curValid ? Math.sqrt(curParts.total) - this.CURRENT_BIAS : Infinity;
+    // top-5 over all search clips (squared distance, pruned by the 5th best)
+    const TK = 5, bi = new Int32Array(TK).fill(-1), bd = new Float64Array(TK).fill(Infinity);
+    for (const [, rs, re] of this.search) {
+      const lim = re - H;
+      for (let f = rs; f < lim; f++) {
+        const b = f * 27; let s = 0; const worst = bd[TK - 1];
+        for (let i = 0; i < 27; i++) { const d = Xq[i] - X[b + i]; s += d * d; if (s >= worst) break; }
+        if (s < worst) { let p = TK - 1; while (p > 0 && bd[p - 1] > s) { bd[p] = bd[p - 1]; bi[p] = bi[p - 1]; p--; } bd[p] = s; bi[p] = f; }
+      }
+    }
+    const cands = Array.from(bi).filter((f) => f >= 0).map((f) => ({ f, clip: this.clipOf(f), ...this._parts(Xq, f) }));
+    let jumped = false, to = cur;
+    if (cands.length && curScore > 0 && cands[0].total < curScore * curScore && cands[0].f !== cur) {
+      to = cands[0].f; jumped = true;
+    }
+    this.lastSearch = { t: this.t, from: cur, fromClip: this.clipOf(cur), cur: curParts, curScore, bias: this.CURRENT_BIAS, cands, jumped, to };
+    if (jumped) this._jump(cur, to, curParts ? curParts.total : NaN, cands[0].total);
+  }
+  _jump(cur, to, curCost, newCost) {
+    this.events.unshift({ t: this.t, from: cur, to, fromClip: this.clipOf(cur), toClip: this.clipOf(to), curCost, newCost });
+    if (this.events.length > 40) this.events.pop();
+    this._inertInto(to, this.clipOf(to)); this.justJumped = true;
+  }
+
   step(desiredVel, desiredFace) {
     const X = this.X, H = this.H;
     this.justJumped = false;
@@ -125,35 +156,7 @@ export class MMController {
       this.Tdir.push(quat.mulVec(Q, FORWARD));
     }
 
-    if (this.searchTimer <= 0) {
-      const Xq = this._runtimeFeatures(quat.yaw(this.rootYaw));
-      const cur = this.animFrame, curValid = cur < this.stops[this.animRange] - H;
-      const curParts = curValid ? this._parts(Xq, cur) : null;
-      const curScore = curValid ? Math.sqrt(curParts.total) - this.CURRENT_BIAS : Infinity;
-      // top-5 over all search clips (squared distance, pruned by the 5th best)
-      const TK = 5, bi = new Int32Array(TK).fill(-1), bd = new Float64Array(TK).fill(Infinity);
-      for (const [, rs, re] of this.search) {
-        const lim = re - H;
-        for (let f = rs; f < lim; f++) {
-          const b = f * 27; let s = 0; const worst = bd[TK - 1];
-          for (let i = 0; i < 27; i++) { const d = Xq[i] - X[b + i]; s += d * d; if (s >= worst) break; }
-          if (s < worst) { let p = TK - 1; while (p > 0 && bd[p - 1] > s) { bd[p] = bd[p - 1]; bi[p] = bi[p - 1]; p--; } bd[p] = s; bi[p] = f; }
-        }
-      }
-      const cands = Array.from(bi).filter((f) => f >= 0).map((f) => ({ f, clip: this.clipOf(f), ...this._parts(Xq, f) }));
-      let jumped = false, to = cur;
-      if (cands.length && curScore > 0 && cands[0].total < curScore * curScore && cands[0].f !== cur) {
-        to = cands[0].f; jumped = true;
-      }
-      this.lastSearch = { t: this.t, from: cur, fromClip: this.clipOf(cur), cur: curParts, curScore, bias: this.CURRENT_BIAS, cands, jumped, to };
-      if (jumped) {
-        this.events.unshift({ t: this.t, from: cur, to, fromClip: this.clipOf(cur), toClip: this.clipOf(to),
-          curCost: curParts ? curParts.total : NaN, newCost: cands[0].total });
-        if (this.events.length > 40) this.events.pop();
-        this._inertInto(to, this.clipOf(to)); this.justJumped = true;
-      }
-      this.searchTimer = this.SEARCH_TIME;
-    }
+    if (this.searchTimer <= 0) { this._search(); this.searchTimer = this.SEARCH_TIME; }
 
     this.animFrame = clamp(this.animFrame + 1, this.starts[this.animRange], this.stops[this.animRange] - 1);
     this.searchTimer -= this.DT;

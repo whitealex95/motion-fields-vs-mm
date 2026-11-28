@@ -7,7 +7,8 @@ import { MMController } from './mmctl.js';
 import { MFController } from './mfctl.js';
 import { fk } from './fk.js';
 import * as VZ from './viz.js';
-import { SCENARIOS, TARGETS, randomStarts, runTrial, summarize, fmt, mmAgent, mfAgent } from './evaluate.js';
+import { SCENARIOS, TARGETS, randomStarts, runTrial, summarize, fmt, mmAgent } from './evaluate.js';
+import { RUNGS, makeRight } from './ladder.js';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const $ = (id) => document.getElementById(id);
@@ -38,15 +39,16 @@ async function boot() {
   const loadV = async (name) => { if (!vCache[name]) vCache[name] = await get(mfMeta.variants.find((v) => v.name === name).file, 1); return vCache[name]; };
   const vDefault = await loadV(mfMeta.default_variant);
   const evalData = await get('eval.json').catch(() => null);
+  const ladderData = await get('ladder.json').catch(() => null);
   const A = loadDB(mmMeta, mmBin);
   const mm = new MMController(mmMeta, A);
   const mf = new MFController(mmMeta, A, mfMeta, gBin, vDefault);
   console.log('MF feature parity (max abs err vs python):', mf.parityErr);
   $('boot').style.display = 'none';
-  start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, loadV, evalData });
+  start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, loadV, evalData, ladderData });
 }
 
-function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, loadV, evalData }) {
+function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, loadV, evalData, ladderData }) {
   const bodies = model.bodies, DT = mm.DT;
   const view = $('view');
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -107,6 +109,9 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   const gizK = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 6), red); W.mm.gizmo.add(m); return m; });
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 48), new THREE.MeshBasicMaterial({ color: VZ.MM_COLOR, transparent: true, opacity: 0, depthWrite: false }));
   ring.position.z = 0.01; W.mm.scene.add(ring);
+  const ringR = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 48), new THREE.MeshBasicMaterial({ color: VZ.MF_COLOR, transparent: true, opacity: 0, depthWrite: false }));
+  ringR.position.z = 0.01; W.mf.scene.add(ringR);
+  let R = makeRight(RUNGS[0], { mmMeta, A, mf });          // right-hand controller (ladder rung)
   // MF gizmo: desired heading (teal) + current heading (white)
   const arrDes = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.9, 0x4fc7b8, 0.18, 0.1);
   const arrCur = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.7, 0xffffff, 0.14, 0.08);
@@ -159,11 +164,11 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   let curMM, prevMM, curMF, prevMF, ghostMM, ghostMF;
   const HIST = 12 * 30;
   let H;
-  function clearHist() { H = { t: [], eMM: [], eMF: [], mMM: [], mMF: [], sMM: [], sMF: [], tgMM: [], tgMF: [], off: [], drift: [], clipMM: [], mix: [], jump: [], marks: [], mmFrames: [], mfDom: [] }; }
+  function clearHist() { H = { t: [], eMM: [], eMF: [], mMM: [], mMF: [], sMM: [], sMF: [], tgMM: [], tgMF: [], off: [], drift: [], clipMM: [], mix: [], jump: [], jumpR: [], marks: [], mmFrames: [], mfDom: [] }; }
   let targetMode = 'fair';                     // 'fair': both target 1.1/2.5 m/s; 'orig': MM uses motionmatching-g1's 2/5 m/s
   clearHist();
   function pushH(k, v) { H[k].push(v); if (H[k].length > HIST) H[k].shift(); }
-  let ringT = -1, flashT = -1;
+  let ringT = -1, flashT = -1, ringRT = -1, flashRT = -1;
 
   // ---- scenario ----
   let scen = null;
@@ -199,7 +204,7 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     const test = (yaw, spd) => seg.metric === 'heading' ? Math.abs(wrap(seg.yaw - yaw)) < 10 / DEG
       : seg.metric === 'stop' ? spd < 0.3 : spd > 0.8;
     if (seg.rMM === null && test(mm.rootYaw, mm.speed)) seg.rMM = dt;
-    if (seg.rMF === null && test(mf.rootYaw, mf.speed)) seg.rMF = dt;
+    if (seg.rMF === null && test(R.yaw(), R.speed())) seg.rMF = dt;
   }
   function renderResults(done) {
     const s = done || scen; if (!s) return;
@@ -232,18 +237,18 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     if (changed) pushH('marks', { t: simT, label: GAIT_TXT[cmd.gait] + (cmd.dir ? ` ${Math.round(desYaw * DEG)}°` : '') });
     lastCmd = cmd;
     prevMM = curMM; curMM = mm.step(mmVel(cmd), [0, 0, 0]);
-    prevMF = curMF; curMF = mf.step(cmd.dir, cmd.gait);
+    prevMF = curMF; curMF = R.step(cmd);
     simT += DT;
     if (scen && cmd.seg) { scoreScenario(cmd.seg); if (Math.round(simT * 30) % 6 === 0) renderResults(); }
-    ghostMM = mm.qpos(false); ghostMF = mf.ghostQpos(mf.diag.nearestG);
+    ghostMM = mm.qpos(false); ghostMF = R.ghost();
     pushH('t', simT);
-    pushH('eMM', Math.abs(wrap(desYaw - mm.rootYaw)) * DEG); pushH('eMF', Math.abs(wrap(desYaw - mf.rootYaw)) * DEG);
-    pushH('mMM', cmd.gait > 0 ? moveErr(mm.rootVel) : null); pushH('mMF', cmd.gait > 0 ? moveErr(mf.velWorld) : null);
-    pushH('sMM', mm.speed); pushH('sMF', mf.speed);
+    pushH('eMM', Math.abs(wrap(desYaw - mm.rootYaw)) * DEG); pushH('eMF', Math.abs(wrap(desYaw - R.yaw())) * DEG);
+    pushH('mMM', cmd.gait > 0 ? moveErr(mm.rootVel) : null); pushH('mMF', cmd.gait > 0 ? moveErr(R.vel()) : null);
+    pushH('sMM', mm.speed); pushH('sMF', R.speed());
     pushH('tgMM', Math.hypot(...mmVel(cmd))); pushH('tgMF', mf.speeds[cmd.gait]);
-    pushH('off', mm.offsetNorm); pushH('drift', mf.diag.nearestD);
-    pushH('clipMM', mm.clipOf(mm.animFrame)); pushH('mix', mf.diag.mix); pushH('jump', mm.justJumped);
-    pushH('mmFrames', mm.animFrame); pushH('mfDom', mf.diag.dominantG);
+    pushH('off', mm.offsetNorm); pushH('drift', R.cont());
+    pushH('clipMM', mm.clipOf(mm.animFrame)); pushH('mix', R.mix()); pushH('jump', mm.justJumped); pushH('jumpR', R.jumped());
+    pushH('mmFrames', mm.animFrame); pushH('mfDom', R.dom());
     for (const [w, q] of [[W.mm, curMM], [W.mf, curMF]]) {
       w.trailPts.push(q[0], q[1], 0.02); if (w.trailPts.length > 900 * 3) w.trailPts.splice(0, 3);
     }
@@ -252,16 +257,20 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
       const e = mm.events[0];
       $('flash').textContent = `JUMP ${VZ.CLIP_SHORT[e.fromClip]}·${e.from - A.starts[e.fromClip]} → ${VZ.CLIP_SHORT[e.toClip]}·${e.to - A.starts[e.toClip]}`;
     }
-    if (ringT >= 0) ringT += DT; if (flashT >= 0) flashT += DT;
+    if (R.jumped()) {
+      ringRT = 0; flashRT = 0; const e = R.ctrl.events[0];
+      $('flashR').textContent = `JUMP ${VZ.CLIP_SHORT[e.fromClip]}·${e.from - A.starts[e.fromClip]} → ${VZ.CLIP_SHORT[e.toClip]}·${e.to - A.starts[e.toClip]}`;
+    }
+    if (ringT >= 0) ringT += DT; if (flashT >= 0) flashT += DT; if (ringRT >= 0) ringRT += DT; if (flashRT >= 0) flashRT += DT;
     $('cmdTxt').textContent = (scen ? `[${scen.sc.name} · 구간 ${scen.seg + 1}/${scen.segs.length}] ` : '') + GAIT_TXT[cmd.gait] + (cmd.dir ? ` · 방향 ${Math.round(desYaw * DEG)}°(월드)` : '');
     drawInspectors();
   }
   function stepOnce() { if (playing) togglePlay(); simStep(); }
   function togglePlay() { playing = !playing; $('bPlay').textContent = playing ? '⏸ 일시정지' : '▶ 재생'; $('bPlay').classList.toggle('on', !playing); }
   function resetAll() {
-    stopScenario(); mm.reset(); mf.reset(); simT = 0; desYaw = mm.rootYaw; lastCmd = { gait: -1, dir: null }; clearHist();
-    W.mm.trailPts.length = 0; W.mf.trailPts.length = 0; ringT = -1; flashT = -1;
-    curMM = prevMM = mm.qpos(true); curMF = prevMF = mf.qpos();
+    stopScenario(); mm.reset(); R.reset(); simT = 0; desYaw = mm.rootYaw; lastCmd = { gait: -1, dir: null }; clearHist();
+    W.mm.trailPts.length = 0; W.mf.trailPts.length = 0; ringT = -1; flashT = -1; ringRT = -1; flashRT = -1;
+    curMM = prevMM = mm.qpos(true); curMF = prevMF = R.qpos();
     ghostMM = mm.qpos(false); ghostMF = curMF;
     simStep();
   }
@@ -314,8 +323,9 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     const vBuf = await loadV(mf.variant.name);
     mfB = mfB || new MFController(mmMeta, A, mfMeta, gBin, vBuf);
     mfB.setVariant(mf.variant, vBuf);
-    Object.assign(mfB, { policy: mf.policy, oneHot: mf.oneHot, pullChosen: mf.pullChosen, delta: mf.delta });
-    const agMM = mmAgent(mmB, TARGETS[targetMode]), agMF = mfAgent(mfB), tMM = [], tMF = [];
+    const agMF = makeRight(R.rung, { mmMeta, A, mf: mfB });
+    if (R.kind === 'mf') Object.assign(mfB, { policy: mf.policy, oneHot: mf.oneHot, pullChosen: mf.pullChosen, delta: mf.delta });
+    const agMM = mmAgent(mmB, TARGETS[targetMode]), tMM = [], tMF = [];
     for (let i = 0; i < N; i++) {
       $('batchStatus').textContent = `실행 중 ${i + 1}/${N}…`;
       await new Promise((r) => setTimeout(r, 0));
@@ -324,12 +334,54 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     const a = summarize(tMM), b = summarize(tMF);
     const rows = [['heading 응답 (s)', 'heading', 2], ['이동 방향 응답 (s)', 'move', 2], ['정지 응답 (s)', 'stop', 2], ['출발 응답 (s)', 'start', 2],
       ['정상상태 heading 오차 (°)', 'hErr', 1], ['정상상태 이동 방향 오차 (°)', 'mErr', 1], ['정상상태 속도 오차 (m/s)', 'sErr', 2]];
-    $('batchTable').innerHTML = '<tr><th>지표 (평균±표준편차, 괄호 = 도달률)</th><th>Motion Matching</th><th>Motion Fields</th></tr>' +
+    $('batchTable').innerHTML = `<tr><th>지표 (평균±표준편차, 괄호 = 도달률)</th><th>Motion Matching</th><th>오른쪽: ${R.rung.step} ${R.rung.label}</th></tr>` +
       rows.filter(([, k]) => a[k].total || b[k].total).map(([lbl, k, d]) => `<tr><td>${lbl}</td><td class="mm">${fmt(a[k], d)}</td><td class="mf">${fmt(b[k], d)}</td></tr>`).join('');
-    $('batchStatus').textContent = `${sc.name} · ${N}회 · seed ${seed} · 목표 속도 ${targetMode === 'fair' ? '공정(1.1/2.5)' : 'MM 원본(2/5)'} · MF ${mf.variant.name}/${mf.policy}`;
+    $('batchStatus').textContent = `${sc.name} · ${N}회 · seed ${seed} · 목표 속도 ${targetMode === 'fair' ? '공정(1.1/2.5)' : 'MM 원본(2/5)'} · 오른쪽 ${R.rung.step} ${R.rung.label} (V: ${mf.variant.name})`;
     batchRunning = false; $('bBatch').disabled = false;
   }
   $('bBatch').onclick = runBatch;
+
+  // ---- MF -> MM ladder ----
+  $('sRung').innerHTML = RUNGS.map((r) => `<option value="${r.id}">${r.step} · ${r.label}</option>`).join('');
+  function setRung(id, noReset) {
+    const rung = RUNGS.find((r) => r.id === id) || RUNGS[0];
+    R = makeRight(rung, { mmMeta, A, mf });
+    $('sRung').value = rung.id; syncMF();
+    const isMF = rung.kind === 'mf';
+    $('vlabelR').textContent = `${rung.step} · ${rung.label}`;
+    $('rungDesc').innerHTML = rung.desc + (isMF ? '' : ' <span style="color:var(--faint)">(MF 설정 중 reward/V 변형만 적용됩니다)</span>');
+    $('titleR').textContent = isMF ? (rung.id === 'mf' ? 'Motion Fields: 전환 = 흐름' : 'MF (snap): 매 프레임 이웃 하나로 이동') : '사다리 컨트롤러: 전환 = 점프 (DB 재생)';
+    $('subR').innerHTML = isMF
+      ? '매 프레임 현재 상태의 k=15 이웃을 찾고, 15개 후보 action 각각에 대해 <b>R + γV(다음 상태)</b>를 계산해서 최댓값을 고릅니다.'
+      : `상태가 DB 프레임이고 MM처럼 재생합니다. ${rung.h.SEARCH_TIME < 0.05 ? '매 프레임' : '0.15초마다'} <b>${rung.h.cand === 'knn' ? 'kNN 15개' : 'DB 전체'}</b> 후보를 <b>${rung.h.score === 'traj' ? 'MM 궤적 비용' : 'R + γV' + (rung.h.lambdaPose ? ' − 포즈 벌점' : '')}</b>으로 비교해 점프합니다.`;
+    $('capTLR').textContent = isMF ? 'DB 타임라인: 이웃 15개 (크기 = 선택한 action의 가중치)' : 'DB 타임라인: 재생 위치 · 최근 점프 · 마지막 결정 후보';
+    $('capQR').textContent = isMF ? '이번 프레임의 action 점수 Q = R + γV' : '마지막 결정: 계속 재생 vs 상위 5개 후보';
+    $('logRWrap').style.display = isMF ? 'none' : 'block';
+    document.querySelectorAll('#ladderTable tr[data-id]').forEach((tr) => tr.classList.toggle('cur', tr.dataset.id === rung.id));
+    if (!noReset) resetAll();
+  }
+  $('sRung').onchange = (e) => setRung(e.target.value);
+  if (ladderData) {
+    const sn = ladderData.meta.scenarios;
+    const avg = (r, k) => { const v = sn.map((s) => r.results[s][k]).filter((x) => x.total && isFinite(x.mean)); return v.length ? v.reduce((p, x) => p + x.mean, 0) / v.length : NaN; };
+    const rows = ladderData.rungs, cols = [
+      ['heading 응답 (s)', (r) => avg(r, 'heading'), 2, 'min'], ['heading 오차 (°)', (r) => avg(r, 'hErr'), 1, 'min'], ['이동 방향 오차 (°)', (r) => avg(r, 'mErr'), 1, 'min'],
+      ['속도 오차 (m/s)', (r) => avg(r, 'sErr'), 2, 'min'], ['출발 (s)', (r) => r.results[sn[sn.length - 1]].start, 2, null],
+      ['MM과 heading 차이 (°)', (r) => r.sim.heading, 1, null], ['MM과 같은 클립', (r) => r.sim.sameClip, 0, null],
+      ['점프/s', (r) => r.jumpsPerSec, 1, null], ['평균 오프셋 (rad)', (r) => r.meanOffset, 2, null]];
+    const best = cols.map(([, f, , m]) => m ? Math.min(...rows.map(f).filter((x) => isFinite(x))) : null);
+    $('ladderTable').innerHTML = '<tr><th>단계</th><th>컨트롤러</th>' + cols.map((c) => `<th>${c[0]}</th>`).join('') + '</tr>' +
+      rows.map((r) => `<tr data-id="${r.id}"><td>${r.step}</td><td>${r.label}</td>` + cols.map(([, f, d], k) => {
+        const v = f(r);
+        if (v === null || v === undefined) return '<td style="color:var(--faint)">—</td>';
+        if (typeof v === 'object') return `<td>${fmt(v, d)}</td>`;
+        const txt = k === 6 ? `${Math.round(v * 100)}%` : v.toFixed(d);
+        return `<td class="${best[k] !== null && Math.abs(v - best[k]) < 1e-9 ? 'best' : ''}">${txt}</td>`;
+      }).join('') + '</tr>').join('');
+    document.querySelectorAll('#ladderTable tr[data-id]').forEach((tr) => { tr.onclick = () => { setRung(tr.dataset.id); $('view').scrollIntoView({ behavior: 'smooth' }); }; });
+    $('ladderMeta').textContent = `${ladderData.meta.n}회 × ${sn.length} 시나리오 · seed ${ladderData.meta.seed} · ${ladderData.meta.date} · 초록 = 열에서 가장 좋은 값 · "MM과 차이"는 같은 시작점·같은 명령에서 왼쪽 MM과의 평균 차이 · 점프/오프셋은 DB 재생형 단계만 (tools/ladder.mjs)`;
+  } else $('ladderMeta').textContent = 'ladder.json 없음 (node tools/ladder.mjs로 생성)';
+  setRung(RUNGS[0].id, true);                 // initial UI only; resetAll() runs at the end of start()
 
   // ---- precomputed fair comparison (tools/eval.mjs) ----
   if (evalData) {
@@ -349,44 +401,43 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   const SC = Array.from(A.search_clips), starts = A.starts, stops = A.stops;
   const fic = (g) => g - starts[A.clip_id[g]];
   const lbl = (g) => `${VZ.CLIP_SHORT[A.clip_id[g]]}·${fic(g)}`;
-  function drawInspectors() {
-    // MM stats
-    const ls = mm.lastSearch;
-    $('mmStats').textContent =
-      `재생 ${lbl(mm.animFrame)}   속도 ${mm.speed.toFixed(2)} m/s   heading 오차 ${H.eMM.at(-1).toFixed(0)}°\n` +
-      `다음 검색 ${Math.max(0, mm.searchTimer * 1000).toFixed(0)} ms   오프셋 ‖o‖ ${mm.offsetNorm.toFixed(3)} rad   ` +
-      (ls ? `마지막 결정(${ls.t.toFixed(2)}s): ${ls.jumped ? '점프 → ' + lbl(ls.to) : '유지'}` : '');
-    const d = mf.diag;
-    const chosen = d.chosen >= 0 ? d.acts.find((a) => a.j === d.chosen) : d.acts[0];
-    $('mfStats').textContent =
-      `최근접 ${lbl(d.nearestG)} (d=${d.nearestD.toFixed(3)})   속도 ${mf.speed.toFixed(2)} m/s   heading 오차 ${H.eMF.at(-1).toFixed(0)}°\n` +
-      `θc ${(d.theta * DEG).toFixed(0)}°   선택 ${d.chosen >= 0 ? `a(j=${d.chosen}: ${lbl(d.nbG[d.chosen])})` : 'passive a=w'}   R ${chosen.R.toFixed(3)}  γV ${chosen.gV.toFixed(2)}  Q ${chosen.Q.toFixed(2)}   [V: ${mf.variant.name}]`;
-    $('hudMM').textContent = `${lbl(mm.animFrame)}\n${mm.speed.toFixed(2)} m/s  err ${H.eMM.at(-1).toFixed(0)}°\n오프셋 ${mm.offsetNorm.toFixed(2)}`;
-    $('hudMF').textContent = `최근접 ${lbl(d.nearestG)}\n${mf.speed.toFixed(2)} m/s  err ${H.eMF.at(-1).toFixed(0)}°\ndrift ${d.nearestD.toFixed(2)}`;
-
-    // MM timeline
-    { const { ctx, w, h } = VZ.fitCanvas($('mmTL')); const geo = VZ.timelineGeom(w, h, starts, stops, SC); VZ.drawTimelineBase(ctx, w, h, geo);
-      const fr = H.mmFrames, n = fr.length;
-      for (let i = Math.max(0, n - 150); i < n; i++) { const g = fr[i], c = A.clip_id[g]; if (!SC.includes(c)) continue; ctx.globalAlpha = 0.15 + 0.85 * (i - (n - 150)) / 150; VZ.dot(ctx, geo.x(g, c), geo.y(c), 1.6, VZ.MM_COLOR); }
+  // MM-style panel (left MM, or right ladder rungs that play DB frames)
+  function drawMMSide(c, ids, color, framesKey) {
+    const ls = c.lastSearch, fr = H[framesKey], n = fr.length;
+    { const { ctx, w, h } = VZ.fitCanvas($(ids.tl)); const geo = VZ.timelineGeom(w, h, starts, stops, SC); VZ.drawTimelineBase(ctx, w, h, geo);
+      for (let i = Math.max(0, n - 150); i < n; i++) { const g = fr[i], cl = A.clip_id[g]; if (!SC.includes(cl)) continue; ctx.globalAlpha = 0.15 + 0.85 * (i - (n - 150)) / 150; VZ.dot(ctx, geo.x(g, cl), geo.y(cl), 1.6, color); }
       ctx.globalAlpha = 1;
-      for (const e of mm.events) { const age = simT - e.t; if (age > 8) break; VZ.arc(ctx, geo.x(e.from, e.fromClip), geo.y(e.fromClip), geo.x(e.to, e.toClip), geo.y(e.toClip), '#ffffff', Math.max(0.15, 1 - age / 8)); }
-      if (ls) ls.cands.forEach((c, r) => { VZ.dot(ctx, geo.x(c.f, c.clip), geo.y(c.clip), 4.5, null, r === 0 ? '#ffd166' : '#bdb8ad'); ctx.fillStyle = '#d8d3c8'; ctx.textAlign = 'left'; ctx.fillText(String(r + 1), geo.x(c.f, c.clip) + 5, geo.y(c.clip) - 6); });
-      const g = mm.animFrame, c = A.clip_id[g];
-      if (SC.includes(c)) { const x = geo.x(g, c), y = geo.y(c); ctx.strokeStyle = VZ.MM_COLOR; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y - geo.rowH * 0.5); ctx.lineTo(x, y + geo.rowH * 0.5); ctx.stroke(); VZ.dot(ctx, x, y, 4, VZ.MM_COLOR); }
+      for (const e of c.events) { const age = simT - e.t; if (age > 8) break; VZ.arc(ctx, geo.x(e.from, e.fromClip), geo.y(e.fromClip), geo.x(e.to, e.toClip), geo.y(e.toClip), '#ffffff', Math.max(0.15, 1 - age / 8)); }
+      if (ls) ls.cands.forEach((q, r) => { VZ.dot(ctx, geo.x(q.f, q.clip), geo.y(q.clip), 4.5, null, r === 0 ? '#ffd166' : '#bdb8ad'); ctx.fillStyle = '#d8d3c8'; ctx.textAlign = 'left'; ctx.fillText(String(r + 1), geo.x(q.f, q.clip) + 5, geo.y(q.clip) - 6); });
+      const g = c.animFrame, cl = A.clip_id[g];
+      if (SC.includes(cl)) { const x = geo.x(g, cl), y = geo.y(cl); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y - geo.rowH * 0.5); ctx.lineTo(x, y + geo.rowH * 0.5); ctx.stroke(); VZ.dot(ctx, x, y, 4, color); }
     }
-    // MM zoom
-    { const { ctx, w, h } = VZ.fitCanvas($('mmZoom')); const g = mm.animFrame, c = A.clip_id[g];
-      const x = VZ.drawZoomBase(ctx, w, h, c, g, 45, starts[c], stops[c]);
-      if (ls) ls.cands.forEach((q, r) => { if (q.clip === c && Math.abs(q.f - g) <= 45) VZ.dot(ctx, x(q.f), h / 2, 4, null, r === 0 ? '#ffd166' : '#bdb8ad'); });
-      const e = mm.events[0]; if (e && simT - e.t < 3 && e.toClip === c && Math.abs(e.to - g) <= 45) { ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText('↓점프 도착', x(e.to), 7); }
-      ctx.strokeStyle = VZ.MM_COLOR; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x(g), 3); ctx.lineTo(x(g), h - 3); ctx.stroke();
+    { const { ctx, w, h } = VZ.fitCanvas($(ids.zoom)); const g = c.animFrame, cl = A.clip_id[g];
+      const x = VZ.drawZoomBase(ctx, w, h, cl, g, 45, starts[cl], stops[cl]);
+      if (ls) ls.cands.forEach((q, r) => { if (q.clip === cl && Math.abs(q.f - g) <= 45) VZ.dot(ctx, x(q.f), h / 2, 4, null, r === 0 ? '#ffd166' : '#bdb8ad'); });
+      const e = c.events[0]; if (e && simT - e.t < 3 && e.toClip === cl && Math.abs(e.to - g) <= 45) { ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText('↓점프 도착', x(e.to), 7); }
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x(g), 3); ctx.lineTo(x(g), h - 3); ctx.stroke();
       ctx.fillStyle = VZ.INK; ctx.textAlign = 'left'; ctx.fillText('재생 위치 →1f/step', Math.min(w - 120, x(g) + 6), h - 7);
     }
-    // MM cost bars
-    { const { ctx, w, h } = VZ.fitCanvas($('mmCost'));
-      if (!ls) { ctx.fillStyle = VZ.MUTED; ctx.fillText('첫 검색 대기', 8, h / 2); }
-      else {
-        const rows = [{ name: `계속 ${lbl(ls.from)}`, p: ls.cur, isCur: true }, ...ls.cands.map((c, r) => ({ name: `#${r + 1} ${lbl(c.f)}`, p: c, f: c.f }))];
+    { const { ctx, w, h } = VZ.fitCanvas($(ids.cost));
+      if (!ls) { ctx.fillStyle = VZ.MUTED; ctx.textAlign = 'left'; ctx.fillText('첫 검색 대기', 8, h / 2); }
+      else if (ls.type === 'value') {               // ladder rungs scored by R + γV (− pose penalty)
+        const rows = [{ name: `계속 ${lbl(ls.from)}`, p: ls.cur, isCur: true }, ...ls.cands.map((q, r) => ({ name: `#${r + 1} ${lbl(q.f)}`, p: q, f: q.f }))];
+        const qs = rows.filter((r) => r.p).map((r) => r.p.Q), lo = Math.min(...qs, ls.thr), hi = Math.max(...qs, ls.thr), rg = (hi - lo) || 1;
+        const L = 150, rh = (h - 22) / rows.length, Wb = w - L - 190;
+        rows.forEach((r, i) => {
+          const y = 4 + i * rh, picked = ls.jumped ? r.f === ls.to : r.isCur;
+          ctx.fillStyle = picked ? VZ.INK : VZ.MUTED; ctx.textAlign = 'left'; ctx.fillText((picked ? '▶ ' : '  ') + r.name, 2, y + rh / 2);
+          if (!r.p) { ctx.fillStyle = VZ.FAINT; ctx.fillText('V 없음 (클립 끝)', L, y + rh / 2); return; }
+          ctx.fillStyle = picked ? color : '#3e6f69'; ctx.fillRect(L, y + rh * 0.18, Math.max(1, (r.p.Q - lo) / rg * Wb), rh * 0.64);
+          ctx.fillStyle = picked ? VZ.INK : VZ.FAINT;
+          ctx.fillText(`Q ${r.p.Q.toFixed(2)}  R ${r.p.R.toFixed(2)} γV ${r.p.gV.toFixed(1)}${r.p.P ? ' 포즈 −' + r.p.P.toFixed(2) : ''}`, w - 186, y + rh / 2);
+        });
+        if (isFinite(ls.thr)) { const x = L + (ls.thr - lo) / rg * Wb; ctx.strokeStyle = '#ffd166'; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(x, 2); ctx.lineTo(x, h - 18); ctx.stroke(); ctx.setLineDash([]); }
+        ctx.fillStyle = VZ.MUTED; ctx.textAlign = 'left';
+        ctx.fillText(`점수 = R + γV${c.lambdaPose ? ' − λ‖φ(i)−φ(j)‖²' : ''} · 후보 ${ls.nCand}개 (${c.cand === 'knn' ? 'kNN' : 'DB 전체'}) · 노란 점선 = 계속 + bias · ${ls.jumped ? '결과: 점프' : '결과: 유지'}`, 2, h - 8);
+      } else {
+        const rows = [{ name: `계속 ${lbl(ls.from)}`, p: ls.cur, isCur: true }, ...ls.cands.map((q, r) => ({ name: `#${r + 1} ${lbl(q.f)}`, p: q, f: q.f }))];
         const mx = Math.max(...rows.map((r) => (r.p ? r.p.total : 0))) * 1.08 || 1;
         const L = 150, rh = (h - 22) / rows.length, Wb = w - L - 70;
         const thr = isFinite(ls.curScore) && ls.curScore > 0 ? ls.curScore * ls.curScore : null;
@@ -396,17 +447,45 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
           if (!r.p) { ctx.fillStyle = VZ.FAINT; ctx.fillText('클립 끝 근처: 강제 검색', L, y + rh / 2); return; }
           const pw = r.p.pose / mx * Wb, tw = r.p.traj / mx * Wb;
           ctx.fillStyle = picked ? '#bfbab0' : '#77736b'; ctx.fillRect(L, y + rh * 0.18, pw, rh * 0.64);
-          ctx.fillStyle = picked ? VZ.MM_COLOR : '#9a5a37'; ctx.fillRect(L + pw, y + rh * 0.18, tw, rh * 0.64);
+          ctx.fillStyle = picked ? color : '#9a5a37'; ctx.fillRect(L + pw, y + rh * 0.18, tw, rh * 0.64);
           ctx.fillStyle = VZ.INK; ctx.fillText(r.p.total.toFixed(2), L + pw + tw + 5, y + rh / 2);
         });
         if (thr !== null) { const x = L + thr / mx * Wb; ctx.strokeStyle = '#ffd166'; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(x, 2); ctx.lineTo(x, h - 18); ctx.stroke(); ctx.setLineDash([]); }
         ctx.fillStyle = VZ.MUTED; ctx.textAlign = 'left';
-        ctx.fillText(`노란 점선 = (√현재비용 − bias)²: 이보다 낮은 후보가 있으면 점프 · ${ls.jumped ? '결과: 점프' : '결과: 유지'}`, 2, h - 8);
+        const scope = ls.nCand ? ` · 후보 ${ls.nCand}개 (${c.cand === 'knn' ? 'kNN' : 'DB 전체'})` : '';
+        ctx.fillText(`노란 점선 = (√현재비용 − bias)²${scope} · ${ls.jumped ? '결과: 점프' : '결과: 유지'}`, 2, h - 8);
       }
     }
-    // MM log
-    $('mmLog').innerHTML = mm.events.slice(0, 14).map((e) => `<li>${e.t.toFixed(2)}s <b>${lbl(e.from)}</b> → <b>${lbl(e.to)}</b> · ${isFinite(e.curCost) ? e.curCost.toFixed(2) : '∞'} → ${e.newCost.toFixed(2)}</li>`).join('') || '<li>아직 점프 없음</li>';
+    $(ids.log).innerHTML = c.events.slice(0, 14).map((e) => `<li>${e.t.toFixed(2)}s <b>${lbl(e.from)}</b> → <b>${lbl(e.to)}</b> · ${isFinite(e.curCost) ? e.curCost.toFixed(2) : '∞'} → ${e.newCost.toFixed(2)}</li>`).join('') || '<li>아직 점프 없음</li>';
+  }
 
+  function drawInspectors() {
+    const ls = mm.lastSearch;
+    $('mmStats').textContent =
+      `재생 ${lbl(mm.animFrame)}   속도 ${mm.speed.toFixed(2)} m/s   heading 오차 ${H.eMM.at(-1).toFixed(0)}°\n` +
+      `다음 검색 ${Math.max(0, mm.searchTimer * 1000).toFixed(0)} ms   오프셋 ‖o‖ ${mm.offsetNorm.toFixed(3)} rad   ` +
+      (ls ? `마지막 결정(${ls.t.toFixed(2)}s): ${ls.jumped ? '점프 → ' + lbl(ls.to) : '유지'}` : '');
+    $('hudMM').textContent = `${lbl(mm.animFrame)}\n${mm.speed.toFixed(2)} m/s  err ${H.eMM.at(-1).toFixed(0)}°\n오프셋 ${mm.offsetNorm.toFixed(2)}`;
+    drawMMSide(mm, { tl: 'mmTL', zoom: 'mmZoom', cost: 'mmCost', log: 'mmLog' }, VZ.MM_COLOR, 'mmFrames');
+
+    if (R.kind === 'mm') {
+      const c = R.ctrl, l2 = c.lastSearch;
+      $('mfStats').textContent =
+        `재생 ${lbl(c.animFrame)}   속도 ${c.speed.toFixed(2)} m/s   heading 오차 ${H.eMF.at(-1).toFixed(0)}°\n` +
+        `다음 결정 ${Math.max(0, c.searchTimer * 1000).toFixed(0)} ms   오프셋 ‖o‖ ${c.offsetNorm.toFixed(3)} rad   ` +
+        (l2 ? `마지막 결정(${l2.t.toFixed(2)}s): ${l2.jumped ? '점프 → ' + lbl(l2.to) : '유지'}` : '');
+      $('hudMF').textContent = `${R.rung.step} · ${lbl(c.animFrame)}\n${c.speed.toFixed(2)} m/s  err ${H.eMF.at(-1).toFixed(0)}°\n오프셋 ${c.offsetNorm.toFixed(2)}`;
+      drawMMSide(c, { tl: 'mfTL', zoom: 'mfZoom', cost: 'mfQ', log: 'mfLog' }, VZ.MF_COLOR, 'mfDom');
+      const { ctx, w, h } = VZ.fitCanvas($('mfMix')); const cl = c.clipOf(c.animFrame);
+      ctx.fillStyle = VZ.CLIP_COLORS[cl]; ctx.fillRect(0, 2, w, h - 4); ctx.fillStyle = '#111'; ctx.textAlign = 'left'; ctx.fillText(`${VZ.CLIP_SHORT[cl]} 100% (DB 프레임 재생)`, 4, h / 2);
+      drawSeriesPanel(); return;
+    }
+    const d = mf.diag;
+    const chosen = d.chosen >= 0 ? d.acts.find((a) => a.j === d.chosen) : d.acts[0];
+    $('mfStats').textContent =
+      `최근접 ${lbl(d.nearestG)} (d=${d.nearestD.toFixed(3)})   속도 ${mf.speed.toFixed(2)} m/s   heading 오차 ${H.eMF.at(-1).toFixed(0)}°\n` +
+      `θc ${(d.theta * DEG).toFixed(0)}°   선택 ${d.chosen >= 0 ? `a(j=${d.chosen}: ${lbl(d.nbG[d.chosen])})` : 'passive a=w'}   R ${chosen.R.toFixed(3)}  γV ${chosen.gV.toFixed(2)}  Q ${chosen.Q.toFixed(2)}   [V: ${mf.variant.name}]`;
+    $('hudMF').textContent = `${R.rung.step} · 최근접 ${lbl(d.nearestG)}\n${mf.speed.toFixed(2)} m/s  err ${H.eMF.at(-1).toFixed(0)}°\ndrift ${d.nearestD.toFixed(2)}`;
     // MF timeline
     const aW = d.chosenA;
     { const { ctx, w, h } = VZ.fitCanvas($('mfTL')); const geo = VZ.timelineGeom(w, h, starts, stops, SC); VZ.drawTimelineBase(ctx, w, h, geo);
@@ -451,9 +530,9 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
 
   function drawSeriesPanel() {
     const { ctx, w, h } = VZ.fitCanvas($('ts'));
-    const L = 46, R = 12, gap = 18, tMax = Math.max(10, simT), tMin = tMax - 10;
+    const L = 46, RM = 12, gap = 18, tMax = Math.max(10, simT), tMin = tMax - 10;
     const ph = [(h - 3 * gap - 30) * 0.3, (h - 3 * gap - 30) * 0.24, (h - 3 * gap - 30) * 0.24, (h - 3 * gap - 30) * 0.22];
-    let y = 6; const pw = w - L - R;
+    let y = 6; const pw = w - L - RM;
     VZ.drawSeries(ctx, L, y, pw, ph[0], [{ t: H.t, v: H.mMM, color: VZ.MM_COLOR, dash: [2, 3], width: 1.1 }, { t: H.t, v: H.mMF, color: VZ.MF_COLOR, dash: [2, 3], width: 1.1 },
       { t: H.t, v: H.eMM, color: VZ.MM_COLOR }, { t: H.t, v: H.eMF, color: VZ.MF_COLOR }],
       { tMin, tMax, yMin: 0, yMax: 180, unit: '°', title: '① |heading 오차| (실선) · |이동 방향 오차| (점선, 이동 중일 때만)', marks: H.marks });
@@ -464,14 +543,17 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     y += ph[1] + gap;
     const offMax = Math.max(0.2, ...H.off), drMax = Math.max(0.5, ...H.drift);
     VZ.drawSeries(ctx, L, y, pw, ph[2], [{ t: H.t, v: H.off.map((v) => v / offMax), color: VZ.MM_COLOR }, { t: H.t, v: H.drift.map((v) => v / drMax), color: VZ.MF_COLOR }],
-      { tMin, tMax, yMin: 0, yMax: 1, unit: '', title: `③ MM inertialization 오프셋 ‖o‖ (max ${offMax.toFixed(2)} rad) · MF drift d(m,m̄) (max ${drMax.toFixed(2)})`, marks: H.marks });
+      { tMin, tMax, yMin: 0, yMax: 1, unit: '', title: `③ MM inertialization 오프셋 ‖o‖ (max ${offMax.toFixed(2)} rad) · 오른쪽 ${R.kind === 'mf' ? 'MF drift d(m,m̄)' : 'inertialization 오프셋'} (max ${drMax.toFixed(2)})`, marks: H.marks });
     // jump ticks on panel 3
     const X = (t) => L + (t - tMin) / (tMax - tMin) * pw;
-    for (let i = 0; i < H.t.length; i++) if (H.jump[i] && H.t[i] >= tMin) { ctx.fillStyle = '#fff'; ctx.fillRect(X(H.t[i]) - 0.5, y + ph[2] - 6, 1.5, 6); }
+    for (let i = 0; i < H.t.length; i++) if (H.t[i] >= tMin) {
+      if (H.jump[i]) { ctx.fillStyle = VZ.MM_COLOR; ctx.fillRect(X(H.t[i]) - 0.5, y + ph[2] - 6, 1.5, 6); }
+      if (H.jumpR[i]) { ctx.fillStyle = VZ.MF_COLOR; ctx.fillRect(X(H.t[i]) - 0.5, y + ph[2] - 12, 1.5, 6); }
+    }
     y += ph[2] + gap;
     // panel 4: clip bands
     ctx.strokeStyle = VZ.GRID; ctx.strokeRect(L, y, pw, ph[3]);
-    ctx.fillStyle = VZ.MUTED; ctx.textAlign = 'right'; ctx.fillText('MM', L - 4, y + ph[3] * 0.25); ctx.fillText('MF', L - 4, y + ph[3] * 0.75);
+    ctx.fillStyle = VZ.MUTED; ctx.textAlign = 'right'; ctx.fillText('MM', L - 4, y + ph[3] * 0.25); ctx.fillText(R.kind === 'mf' ? 'MF' : '오른쪽', L - 4, y + ph[3] * 0.75);
     const half = ph[3] / 2 - 1, sw = pw / 300 + 0.6;
     for (let i = 0; i < H.t.length; i++) {
       if (H.t[i] < tMin) continue; const x = X(H.t[i]) - sw / 2;
@@ -479,9 +561,10 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
       if (H.jump[i]) { ctx.fillStyle = '#fff'; ctx.fillRect(x, y + 1, 1.5, half); }
       let yy = y + half + 2;
       H.mix[i].forEach((m, c) => { if (m <= 0) return; ctx.fillStyle = VZ.CLIP_COLORS[c]; ctx.fillRect(x, yy, sw, m * half); yy += m * half; });
+      if (H.jumpR[i]) { ctx.fillStyle = '#fff'; ctx.fillRect(x, y + half + 2, 1.5, half); }
     }
-    ctx.fillStyle = VZ.MUTED; ctx.textAlign = 'left'; ctx.fillText('④ 출처 클립: MM = 재생 중인 클립(흰 틱 = 점프) · MF = 이웃 가중치의 클립별 혼합', L + 4, y - 7);
-    VZ.legend(ctx, L, h - 9, [{ label: 'Motion Matching', color: VZ.MM_COLOR }, { label: 'Motion Fields', color: VZ.MF_COLOR },
+    ctx.fillStyle = VZ.MUTED; ctx.textAlign = 'left'; ctx.fillText(`④ 출처 클립: MM = 재생 중인 클립(흰 틱 = 점프) · 오른쪽 = ${R.kind === 'mf' ? '이웃 가중치의 클립별 혼합' : '재생 중인 클립'}`, L + 4, y - 7);
+    VZ.legend(ctx, L, h - 9, [{ label: 'Motion Matching', color: VZ.MM_COLOR }, { label: `오른쪽: ${R.rung.step} ${R.rung.label}`, color: VZ.MF_COLOR },
       ...VZ.CLIP_SHORT.map((s, c) => ({ label: s, color: VZ.CLIP_COLORS[c] }))]);
   }
 
@@ -516,11 +599,13 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
       vM.addVectors(vP, vC).multiplyScalar(0.5); gizK[k].position.copy(vM); vD.subVectors(vC, vP).normalize(); gizK[k].quaternion.setFromUnitVectors(_yA, vD); gizK[k].scale.set(1, vP.distanceTo(vC), 1);
     }
     arrDesMM.position.set(mm.rootPos[0], mm.rootPos[1], 0.04); arrDesMM.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
-    arrDes.position.set(mf.rootPos[0], mf.rootPos[1], 0.04); arrDes.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
-    arrCur.position.set(mf.rootPos[0], mf.rootPos[1], 0.06); arrCur.setDirection(new THREE.Vector3(Math.cos(mf.rootYaw), Math.sin(mf.rootYaw), 0));
+    const rp = R.pos(); arrDes.position.set(rp[0], rp[1], 0.04); arrDes.setDirection(new THREE.Vector3(Math.cos(desYaw), Math.sin(desYaw), 0));
+    arrCur.position.set(rp[0], rp[1], 0.06); arrCur.setDirection(new THREE.Vector3(Math.cos(R.yaw()), Math.sin(R.yaw()), 0));
     // jump ring / flash (sim-time based so slow motion shows them longer)
     if (ringT >= 0 && ringT < 0.6) { ring.visible = true; ring.position.x = qMM[0]; ring.position.y = qMM[1]; ring.scale.setScalar(1 + ringT * 2.5); ring.material.opacity = 0.9 * (1 - ringT / 0.6); } else ring.visible = false;
     $('flash').style.opacity = flashT >= 0 && flashT < 0.5 ? 1 : 0;
+    if (ringRT >= 0 && ringRT < 0.6) { ringR.visible = true; ringR.position.x = qMF[0]; ringR.position.y = qMF[1]; ringR.scale.setScalar(1 + ringRT * 2.5); ringR.material.opacity = 0.9 * (1 - ringRT / 0.6); } else ringR.visible = false;
+    $('flashR').style.opacity = flashRT >= 0 && flashRT < 0.5 ? 1 : 0;
 
     const Wd = view.clientWidth, Hd = view.clientHeight;
     if (renderer.domElement.width !== Math.round(Wd * renderer.getPixelRatio()) || renderer.domElement.height !== Math.round(Hd * renderer.getPixelRatio())) renderer.setSize(Wd, Hd, false);
@@ -536,10 +621,11 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   addEventListener('resize', () => { if (!playing) drawInspectors(); });
   resetAll();
   frame();
-  window.__demo = { mm, mf, H: () => H, startScenario, simStep, togglePlay };
+  window.__demo = { mm, mf, R: () => R, H: () => H, startScenario, simStep, togglePlay, setRung };
   // URL options: ?scenario=0..3 starts a scenario; &speed=0.25 sets the time scale
   const qs = new URLSearchParams(location.search);
   if (qs.has('speed')) { timeScale = +qs.get('speed') || 1; $('sSpeed').value = String(timeScale); }
+  if (qs.has('rung')) setRung(qs.get('rung'));
   if (qs.has('scenario')) { $('sScen').value = qs.get('scenario'); startScenario(+qs.get('scenario')); }
   // ?ff=N fast-forwards N steps (e.g. to inspect a moment of a scenario); &pause pauses afterwards
   if (qs.has('ff')) { for (let i = 0; i < (+qs.get('ff') || 0); i++) simStep(); }

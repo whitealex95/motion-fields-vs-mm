@@ -222,6 +222,15 @@
     <tr><td class="rowhead">6</td><td>\(R\to\) 궤적 추종(3개 시점), \(\gamma=1\)</td><td>\(-\lVert\hat\tau-\tau(j)\rVert^2\), 미리 계산</td><td>task 표현</td></tr>
     <tr><td class="rowhead">7</td><td>N프레임마다 결정</td><td>\(\arg\min\lVert\hat{\mathbf x}-\mathbf x_j\rVert\) = NN 검색</td><td>계산</td></tr>
   </table></div>
+  <div class="box key">
+    <div class="label">데모에서 단계별로 보기</div>
+    데모 오른쪽 패널의 "MF → MM 사다리 단계"에서 각 단계를 고르면, 같은 명령에 대해 왼쪽 MM과 나란히 움직입니다. 아래 링크는 180° 반전 시나리오를 그 단계로 바로 엽니다.
+    <ul>
+      <li><a href="demo/?rung=mf&amp;scenario=0">0 · MF 그대로</a> → <a href="demo/?rung=snap&amp;scenario=0">1+2 · one-hot + snap</a> → <a href="demo/?rung=idx&amp;scenario=0">3 · DB 재생 + inertialization</a> → <a href="demo/?rung=commit&amp;scenario=0">7 · 0.15초마다 결정</a> → <a href="demo/?rung=localmm&amp;scenario=0">5+6 · kNN 안의 MM</a> → <a href="demo/?rung=mm&amp;scenario=0">4 · 전역 후보 = MM</a></li>
+      <li>곁가지: <a href="demo/?rung=mmv&amp;scenario=0">전역 + V</a> · <a href="demo/?rung=mmvp&amp;scenario=0">전역 + V + 포즈 항</a> (5단계를 되돌린 것: MM에 학습한 V를 쓴 경우)</li>
+    </ul>
+    실제로 해 보면 중간 단계에서는 MM과 같은 클립을 재생하는 비율이 41–45%로 거의 오르지 않다가, 4단계(후보를 DB 전체로)에서 한 번에 100%가 됩니다. kNN 안에서만 V를 1초 궤적 비용으로 바꾸면(5+6) 오히려 나빠집니다. V를 버리려면 전역 점프가 함께 있어야 합니다.
+  </div>
   <p class="small">1–3단계는 순서를 바꿔도 결과가 같고, 5와 6은 함께 가야 6의 "미리 계산" 이점이 생깁니다. 4단계 없이 7까지 가면, kNN 안에서만 고르는 "국소 MM"이 됩니다.</p>
 </section>
 

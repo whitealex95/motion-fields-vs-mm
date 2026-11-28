@@ -59,6 +59,15 @@
   #series .panel { padding: 10px 12px; }
   #results { padding: 0 14px 12px; display: none; }
   #fair { padding: 0 14px 12px; }
+  #ladder { padding: 0 14px 12px; }
+  table.ladder tr { cursor: pointer; } table.ladder tr:hover td { background: #2a2925; }
+  table.ladder tr.cur td { background: #233a37; font-weight: 700; } table.ladder tr.cur td:first-child { box-shadow: inset 3px 0 0 var(--mf); }
+  table.ladder td.best { color: #8fd18a; }
+  .rungbar { display: flex; gap: 8px; align-items: center; margin: -2px 0 6px; flex-wrap: wrap; }
+  .rungbar label { color: var(--mf); font-size: 12.5px; font-weight: 700; }
+  .rungbar select { max-width: 100%; }
+  .rungdesc { font-size: 12.5px; color: #cfcbc2; background: #1f2a28; border-radius: 6px; padding: 6px 9px; margin-bottom: 8px; line-height: 1.5; }
+  .flash.flashR { left: calc(50% + 230px); background: var(--mf); color: #10201e; }
   .fairgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; font-size: 13px; color: #cfcbc2; line-height: 1.55; }
   .fairgrid ul { margin: 4px 0; padding-left: 18px; } .fairgrid li { margin: 3px 0; }
   .fairgrid b.ok { color: #8fd18a; } .fairgrid b.inh { color: var(--warn); }
@@ -125,8 +134,8 @@
 </header>
 
 <div id="view">
-  <div class="vlabel mm">Motion Matching</div><div class="vlabel mf">Motion Fields</div>
-  <div class="flash" id="flash">JUMP</div>
+  <div class="vlabel mm">Motion Matching</div><div class="vlabel mf" id="vlabelR">Motion Fields</div>
+  <div class="flash" id="flash">JUMP</div><div class="flash flashR" id="flashR">JUMP</div>
   <div class="vhud mm" id="hudMM"></div><div class="vhud mf" id="hudMF"></div>
   <div id="divider"></div>
 </div>
@@ -158,16 +167,19 @@
   </div>
 
   <div class="panel mf">
-    <h3>Motion Fields: 전환 = 흐름</h3>
-    <div class="sub">매 프레임 현재 상태의 k=15 이웃을 찾고, 15개 후보 action(이웃 가중치 재분배) 각각에 대해 <b>R + γV(다음 상태)</b>를 계산해서 최댓값을 고릅니다. 점프가 없고, 이웃들의 velocity를 섞어 적분하므로 출처 클립이 <b>조금씩</b> 바뀝니다.</div>
+    <div class="rungbar"><label>MF → MM 사다리 단계</label><select id="sRung"></select></div>
+    <div class="rungdesc" id="rungDesc"></div>
+    <h3 id="titleR">Motion Fields: 전환 = 흐름</h3>
+    <div class="sub" id="subR">매 프레임 현재 상태의 k=15 이웃을 찾고, 15개 후보 action(이웃 가중치 재분배) 각각에 대해 <b>R + γV(다음 상태)</b>를 계산해서 최댓값을 고릅니다. 점프가 없고, 이웃들의 velocity를 섞어 적분하므로 출처 클립이 <b>조금씩</b> 바뀝니다.</div>
     <div class="stats" id="mfStats"></div>
-    <div class="cap"><span>DB 타임라인: 이웃 15개 (크기 = 선택한 action의 가중치)</span><i>◎ 최근접(drift 대상) · 흐린 점 = 주도 이웃 궤적</i></div>
+    <div class="cap"><span id="capTLR">DB 타임라인: 이웃 15개 (크기 = 선택한 action의 가중치)</span><i>◎ 최근접(drift 대상) · 흐린 점 = 주도 이웃 궤적</i></div>
     <canvas id="mfTL" style="height:118px"></canvas>
     <canvas id="mfZoom" style="height:34px;margin-top:4px"></canvas>
-    <div class="cap"><span>이번 프레임의 action 점수 Q = R + γV</span><i>막대 = Q − min Q · 왼쪽 = passive 가중치 w<sub>j</sub></i></div>
+    <div class="cap"><span id="capQR">이번 프레임의 action 점수 Q = R + γV</span><i>막대 = Q − min Q · 왼쪽 = passive 가중치 w<sub>j</sub></i></div>
     <canvas id="mfQ" style="height:196px"></canvas>
-    <div class="cap"><span>이번 프레임 출처 클립 혼합</span><i>Σ a<sub>l</sub> (클립별)</i></div>
+    <div class="cap"><span id="capMixR">이번 프레임 출처 클립 혼합</span><i>Σ a<sub>l</sub> (클립별)</i></div>
     <canvas id="mfMix" style="height:22px"></canvas>
+    <div id="logRWrap" style="display:none"><div class="cap"><span>전환 기록 (최근 순)</span><i>시각 · 출발 → 도착 · 점수</i></div><ol class="log" id="mfLog"></ol></div>
     <details class="settings"><summary>MF 설정 (greedy.html의 단계 재현)</summary>
       <div class="row"><span>reward / V</span><select id="sVariant"></select><span></span></div>
       <div class="row"><span>policy</span><select id="sPolicy"><option value="value">value: R + γV (논문)</option><option value="greedy">greedy: R만 (π_G)</option><option value="passive">passive: a = w</option></select><span></span></div>
@@ -184,6 +196,13 @@
 <section id="series"><div class="panel">
   <div class="cap" style="margin-top:0"><span>최근 10초: ① heading 오차 ② 속도 ③ 연속성 처리량 ④ 출처 클립</span><i>점선 = 명령 변경</i></div>
   <canvas id="ts" style="height:360px"></canvas>
+</div></section>
+
+<section id="ladder"><div class="panel">
+  <h3 style="color:var(--ink);margin:2px 0 6px">MF → MM 사다리: 단계별로 무엇이 달라지나</h3>
+  <div class="sub">greedy.html의 단계를 MF에 하나씩 누적한 컨트롤러들입니다. <b>행을 누르면</b> 오른쪽 화면이 그 단계로 바뀌고 둘 다 같은 시작점에서 다시 시작합니다. 왼쪽은 항상 MM입니다. "4 · 후보를 DB 전체로"에서는 두 화면이 똑같이 움직입니다.</div>
+  <div class="scroll"><table id="ladderTable" class="evt ladder"></table></div>
+  <div class="note" id="ladderMeta"></div>
 </div></section>
 
 <section id="fair"><div class="panel">

@@ -1,0 +1,110 @@
+// MF -> MM ladder (greedy.html steps applied cumulatively).
+// HybridController = MM-style controller (DB playback, inertialization, MM root) whose decision step can
+// use MF's local k-NN candidates and/or MF's reward + learned V instead of MM's trajectory cost.
+
+import { MMController } from './mmctl.js';
+import { quat } from './quat.js';
+
+const VD = 38, FPS = 30;
+const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
+
+export class HybridController extends MMController {
+  constructor(mmMeta, A, mf, opts = {}) {
+    super(mmMeta, A);
+    this.mf = mf; this.cand = 'knn'; this.score = 'value'; this.biasV = 0.02; this.lambdaPose = 0;
+    Object.assign(this, opts);
+    this.globalTraj = []; for (const [, rs, re] of this.search) for (let f = rs; f < re - this.H; f++) this.globalTraj.push(f);
+    this.globalVal = Array.from(mf.vidx).filter((g) => mf.g2v[g + 1] >= 0);
+    this.sBin = 0; this.sDes = 0;
+  }
+  setTask(gait) { this.sBin = gait; this.sDes = this.mf.speeds[gait]; }
+  _pose(i, j) { const X = this.X; let s = 0; for (let k = 0; k < 15; k++) { const d = X[i * 27 + k] - X[j * 27 + k]; s += d * d; } return s; }
+  // MF reward of moving to f+1 (+ gamma V(f+1)), optionally minus a pose-continuity penalty (greedy.html step 4)
+  _qParts(f, theta, cur) {
+    const mf = this.mf, v = mf.vel, o = f * VD, dyaw = v[o + 37], spd = Math.hypot(v[o + 35], v[o + 36]) * FPS;
+    const nx = mf.g2v[f + 1]; if (nx < 0) return null;
+    const th2 = wrap(theta - dyaw);
+    const em = this.sDes > 0 ? Math.abs(wrap(theta - Math.atan2(v[o + 36], v[o + 35]))) : 0;
+    const R = -(Math.abs(th2) + mf.lambdaS * Math.abs(spd - this.sDes) + mf.lambdaM * em);
+    const gV = mf.gamma * mf._valueAt([nx], [1], th2, this.sBin);
+    const P = this.lambdaPose > 0 && f !== cur ? this.lambdaPose * this._pose(cur, f) : 0;
+    return { R, gV, P, Q: R + gV - P };
+  }
+  _candidates(cur) {
+    const mf = this.mf, vi = mf.g2v[cur];
+    if (this.cand === 'knn' && vi >= 0) return Array.from({ length: mf.K }, (_, q) => mf.vidx[mf.G[vi * mf.KG + q]]);
+    return this.score === 'traj' ? this.globalTraj : this.globalVal;
+  }
+  _search() {
+    const cur = this.animFrame, TK = 5, cands = this._candidates(cur), top = [];
+    const insert = (item, key, asc) => {
+      let p = top.length; while (p > 0 && (asc ? top[p - 1][key] > item[key] : top[p - 1][key] < item[key])) p--;
+      if (p < TK) { top.splice(p, 0, item); if (top.length > TK) top.pop(); }
+    };
+    if (this.score === 'traj') {
+      const Xq = this._runtimeFeatures(quat.yaw(this.rootYaw));
+      const okF = (f) => f < this.stops[this.clipOf(f)] - this.H;
+      const curParts = okF(cur) ? this._parts(Xq, cur) : null;
+      const curScore = curParts ? Math.sqrt(curParts.total) - this.CURRENT_BIAS : Infinity;
+      for (const f of cands) { if (okF(f)) insert({ f, clip: this.clipOf(f), ...this._parts(Xq, f) }, 'total', true); }
+      const best = top[0], jumped = !!best && curScore > 0 && best.total < curScore * curScore && best.f !== cur;
+      this.lastSearch = { type: 'traj', t: this.t, from: cur, fromClip: this.clipOf(cur), cur: curParts, curScore, cands: top, jumped, to: jumped ? best.f : cur, nCand: cands.length };
+      if (jumped) this._jump(cur, best.f, curParts ? curParts.total : NaN, best.total);
+    } else {
+      const theta = wrap(Math.atan2(this.desiredDir[1], this.desiredDir[0]) - this.rootYaw);
+      const curQ = this.mf.g2v[cur] >= 0 ? this._qParts(cur, theta, cur) : null;
+      for (const f of cands) { const q = this._qParts(f, theta, cur); if (q) insert({ f, clip: this.clipOf(f), ...q }, 'Q', false); }
+      const thr = curQ ? curQ.Q + this.biasV : -Infinity, best = top[0];
+      const jumped = !!best && best.f !== cur && best.Q > thr;
+      this.lastSearch = { type: 'value', t: this.t, from: cur, fromClip: this.clipOf(cur), cur: curQ, thr, cands: top, jumped, to: jumped ? best.f : cur, nCand: cands.length };
+      if (jumped) this._jump(cur, best.f, curQ ? curQ.Q : NaN, best.Q);
+    }
+  }
+}
+
+// cumulative steps of greedy.html; `kind` decides how the right-hand panel is drawn
+export const RUNGS = [
+  { id: 'mf', step: '0', label: 'MF (논문 그대로)', kind: 'mf', mf: { policy: 'value', oneHot: false, pullChosen: false, delta: 0.1 },
+    desc: '매 프레임 kNN 15개의 볼록결합 action 중 R+γV 최대를 고르고, 이웃 velocity 블렌드를 적분합니다. 점프가 없습니다.' },
+  { id: 'snap', step: '1+2', label: 'one-hot + 고른 프레임으로 snap', kind: 'mf', mf: { policy: 'value', oneHot: true, pullChosen: true, delta: 1 },
+    desc: '이웃 하나만 골라 그 다음 DB 프레임으로 순간이동합니다(m_{t+1} = m_{j+1}). 아직 inertialization이 없어서 떨립니다.' },
+  { id: 'idx', step: '3', label: 'DB 재생 + inertialization · kNN·V · 매 프레임', kind: 'mm', h: { cand: 'knn', score: 'value', SEARCH_TIME: 1 / 30 },
+    desc: '상태가 DB 인덱스가 되고, 화면은 inertialization으로 매끄럽게 합니다. 후보는 여전히 kNN 15개, 점수는 R+γV, 매 프레임 결정합니다.' },
+  { id: 'commit', step: '7', label: '+ 0.15초마다 결정 (commit)', kind: 'mm', h: { cand: 'knn', score: 'value', SEARCH_TIME: 0.15 },
+    desc: '결정 사이에는 클립을 그대로 재생합니다. 점프가 초당 25번에서 약 6번으로 줄어듭니다.' },
+  { id: 'localmm', step: '5+6', label: '+ V 대신 1초 궤적 비용 (kNN 안의 MM)', kind: 'mm', h: { cand: 'knn', score: 'traj', SEARCH_TIME: 0.15 },
+    desc: 'V를 버리고 MM의 궤적 비용(φ + τ)으로 고릅니다. 후보가 kNN뿐이라 오히려 나빠집니다. V를 버리려면 전역 점프가 함께 필요합니다.' },
+  { id: 'mm', step: '4', label: '+ 후보를 DB 전체로 = MM', kind: 'mm', h: { cand: 'global', score: 'traj', SEARCH_TIME: 0.15 },
+    desc: '후보를 DB 전체로 넓히면 왼쪽 MM과 프레임 단위로 같아집니다(두 화면이 똑같이 움직임).' },
+  { id: 'mmv', step: '곁가지', label: '전역 후보 + V (포즈 항 없음)', kind: 'mm', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15 },
+    desc: 'MM의 전역 점프에 MF의 R+γV 점수를 씁니다. 지표는 좋지만 포즈 연속성 항이 없어서 큰 점프가 잦습니다.' },
+  { id: 'mmvp', step: '곁가지', label: '전역 후보 + V + 포즈 항 (λ=0.1)', kind: 'mm', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15, lambdaPose: 0.1 },
+    desc: '위에 greedy.html 4단계의 포즈 벌점 −λ‖φ(i)−φ(j)‖²를 더합니다. 점프 크기를 MM 수준으로 줄이면서 V의 이점이 남는지 봅니다.' },
+];
+
+// uniform wrapper for the right-hand controller (also an agent for evaluate.runTrial)
+export function makeRight(rung, { mmMeta, A, mf }) {
+  if (rung.kind === 'mf') {
+    Object.assign(mf, rung.mf);
+    const onehot = () => mf.diag ? mf.diag.mix : [];
+    return {
+      kind: 'mf', rung, ctrl: mf,
+      reset: (g) => mf.reset(g),
+      step: (cmd) => mf.step(cmd.dir, cmd.gait),
+      yaw: () => mf.rootYaw, speed: () => mf.speed, vel: () => mf.velWorld, pos: () => mf.rootPos,
+      qpos: () => mf.qpos(), ghost: () => mf.ghostQpos(mf.diag ? mf.diag.nearestG : 30),
+      cont: () => (mf.diag ? mf.diag.nearestD : 0), mix: onehot, dom: () => (mf.diag ? mf.diag.dominantG : 30),
+      clip: () => A.clip_id[mf.diag ? mf.diag.nearestG : 30], jumped: () => false,
+    };
+  }
+  const h = new HybridController(mmMeta, A, mf, rung.h);
+  return {
+    kind: 'mm', rung, ctrl: h,
+    reset: (g) => h.reset(g),
+    step: (cmd) => { h.setTask(cmd.gait); const s = mf.speeds[cmd.gait]; return h.step(cmd.dir && s > 0 ? [cmd.dir[0] * s, cmd.dir[1] * s, 0] : [0, 0, 0], [0, 0, 0]); },
+    yaw: () => h.rootYaw, speed: () => h.speed, vel: () => [h.rootVel[0], h.rootVel[1]], pos: () => h.rootPos,
+    qpos: () => h.qpos(true), ghost: () => h.qpos(false),
+    cont: () => h.offsetNorm, mix: () => { const m = new Array(A.starts.length).fill(0); m[h.clipOf(h.animFrame)] = 1; return m; }, dom: () => h.animFrame,
+    clip: () => h.clipOf(h.animFrame), jumped: () => h.justJumped,
+  };
+}
