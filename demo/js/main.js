@@ -8,7 +8,7 @@ import { MFController } from './mfctl.js';
 import { fk } from './fk.js';
 import * as VZ from './viz.js';
 import { SCENARIOS, TARGETS, randomStarts, runTrial, summarize, fmt, mmAgent } from './evaluate.js';
-import { RUNGS, makeRight, rungTarget, targetText } from './ladder.js';
+import { RUNGS, GROUPS, LADDER_LAST, makeRight, rungTarget, targetText } from './ladder.js';
 import { rollout, clipContinuation } from './predict.js';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -394,7 +394,15 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   $('bBatch').onclick = runBatch;
 
   // ---- MF -> MM ladder ----
-  $('sRung').innerHTML = RUNGS.map((r) => `<option value="${r.id}">${r.step} · ${r.label} [${rungTarget(r, mfMeta.variants) === 'traj3' ? 'spring 3점' : 'heading·속도'}]</option>`).join('');
+  const tgtTag = (r) => (rungTarget(r, mfMeta.variants) === 'traj3' ? 'spring 3점' : 'heading·속도');
+  const refTxt = (r) => (r.ref ? `수식 유도 페이지 ${r.ref}단계` : '');
+  $('sRung').innerHTML = Object.entries(GROUPS).map(([g, G]) => `<optgroup label="${G.name}${g === 'ladder' ? ` (0 = MF 원본 → ${LADDER_LAST} = MM, 한 단계씩 누적)` : ''}">` +
+    RUNGS.filter((r) => r.group === g).map((r) => `<option value="${r.id}">${g === 'ladder' ? r.n + ' · ' : ''}${r.label} [목표: ${tgtTag(r)}]</option>`).join('') + '</optgroup>').join('');
+  // clickable strip: the ladder as a path MF -> MM, then the off-ladder experiments
+  const chip = (r) => `<button class="rchip${r.group === 'ladder' ? '' : ' x'}" data-id="${r.id}" title="${r.label}">${r.group === 'ladder' ? `<b>${r.n}</b> ` : ''}${r.short}</button>`;
+  $('rungStrip').innerHTML = `<div class="rrow"><span class="rlab">사다리</span>${RUNGS.filter((r) => r.group === 'ladder').map(chip).join('<span class="rarr">→</span>')}</div>` +
+    `<div class="rrow"><span class="rlab">추가 실험</span>${RUNGS.filter((r) => r.group !== 'ladder').map(chip).join('')}</div>`;
+  document.querySelectorAll('#rungStrip .rchip').forEach((b) => { b.onclick = () => setRung(b.dataset.id); });
   async function setRung(id, noReset) {
     const rung = RUNGS.find((r) => r.id === id) || RUNGS[0];
     const vn = rung.variant || mfMeta.default_variant;          // each rung fixes its reward / value table
@@ -404,8 +412,13 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
     $('sRung').value = rung.id; syncMF();
     const isMF = rung.kind === 'mf';
     $('vlabelR').textContent = `${rung.step} · ${rung.label}`;
-    $('rungDesc').innerHTML = rung.desc + (isMF ? '' : ' <span style="color:var(--faint)">(MF 설정 중 reward/V 변형만 적용됩니다)</span>');
-    $('titleR').textContent = !isMF ? '사다리 컨트롤러: 전환 = 점프 (DB 재생)' : rung.id === 'snap' ? 'MF (snap): 매 프레임 이웃 하나로 이동'
+    const G = GROUPS[rung.group], lad = rung.group === 'ladder';
+    $('rungDesc').innerHTML = `<b>${lad ? `사다리 ${rung.n}/${LADDER_LAST}` : G.name}</b> · ${rung.label}<br>` +
+      `<b>${lad ? (rung.n === 0 ? '설명' : '앞 단계에서 바뀐 것') : '무엇을 바꿨나'}</b>: ${rung.change} ${rung.desc}` +
+      (rung.ref ? ` <span style="color:var(--faint)">(<a href="../greedy.html">${refTxt(rung)}</a>에 해당)</span>` : '') +
+      (isMF ? '' : ' <span style="color:var(--faint)">(아래 MF 설정 중 reward/V 변형만 적용됩니다)</span>');
+    document.querySelectorAll('#rungStrip .rchip').forEach((b) => b.classList.toggle('on', b.dataset.id === rung.id));
+    $('titleR').textContent = !isMF ? 'DB 재생형 컨트롤러: 전환 = 점프' : rung.id === 'snap' ? 'MF (snap): 매 프레임 이웃 하나로 이동'
       : rung.variant && rung.variant.startsWith('mm') ? 'Motion Fields (reward = MM 비용): 전환 = 흐름' : 'Motion Fields: 전환 = 흐름';
     $('subR').innerHTML = isMF
       ? '매 프레임 현재 상태의 k=15 이웃을 찾고, 15개 후보 action 각각에 대해 <b>R + γV(다음 상태)</b>를 계산해서 최댓값을 고릅니다.'
@@ -420,21 +433,28 @@ function start({ model, mm, mf, meshMeta, meshBin, A, mmMeta, mfMeta, gBin, load
   if (ladderData) {
     const sn = ladderData.meta.scenarios;
     const avg = (r, k) => { const v = sn.map((s) => r.results[s][k]).filter((x) => x.total && isFinite(x.mean)); return v.length ? v.reduce((p, x) => p + x.mean, 0) / v.length : NaN; };
-    const rows = ladderData.rungs, cols = [
+    const rows = RUNGS.map((g) => ladderData.rungs.find((r) => r.id === g.id)).filter(Boolean), cols = [
       ['궤적 추종 오차 (m)', (r) => avg(r, 'tErr'), 3, 'min'], ['heading 응답 (s)', (r) => avg(r, 'heading'), 2, 'min'], ['heading 오차 (°)', (r) => avg(r, 'hErr'), 1, 'min'], ['이동 방향 오차 (°)', (r) => avg(r, 'mErr'), 1, 'min'],
       ['속도 오차 (m/s)', (r) => avg(r, 'sErr'), 2, 'min'], ['출발 (s)', (r) => r.results[sn[sn.length - 1]].start, 2, null],
       ['MM과 heading 차이 (°)', (r) => r.sim.heading, 1, null], ['MM과 같은 클립', (r) => r.sim.sameClip, 0, null],
       ['점프/s', (r) => r.jumpsPerSec, 1, null], ['평균 오프셋 (rad)', (r) => r.meanOffset, 2, null]];
     const best = cols.map(([, f, , m]) => m ? Math.min(...rows.map(f).filter((x) => isFinite(x))) : null);
     const tgt = (id) => { const rg = RUNGS.find((x) => x.id === id); if (!rg) return ''; const k = rungTarget(rg, mfMeta.variants); return k === 'traj3' ? '<span class="sw red"></span>spring 3점' : '<span class="sw teal"></span>heading·속도'; };
+    const nCol = cols.length + 3;
+    let lastG = null;
     $('ladderTable').innerHTML = '<tr><th>단계</th><th>컨트롤러</th><th>추종 목표</th>' + cols.map((c) => `<th>${c[0]}</th>`).join('') + '</tr>' +
-      rows.map((r) => `<tr data-id="${r.id}"><td>${r.step}</td><td>${r.label}</td><td>${tgt(r.id)}</td>` + cols.map(([, f, d], k) => {
+      rows.map((r) => {
+        const rg = RUNGS.find((x) => x.id === r.id), G = GROUPS[rg.group];
+        const head = rg.group !== lastG ? `<tr class="lgrp"><td colspan="${nCol}"><b>${G.name}</b> · ${G.note}</td></tr>` : ''; lastG = rg.group;
+        const stepCell = rg.group === 'ladder' ? `<b>${rg.n}</b>${rg.ref ? `<br><small>유도 ${rg.ref}</small>` : ''}` : '실험';
+        return head + `<tr data-id="${r.id}" title="${rg.change.replace(/<[^>]+>/g, '').replace(/"/g, '&quot;')}"><td>${stepCell}</td><td>${rg.label}</td><td>${tgt(r.id)}</td>` + cols.map(([, f, d], k) => {
         const v = f(r);
         if (v === null || v === undefined) return '<td style="color:var(--faint)">—</td>';
         if (typeof v === 'object') return `<td>${fmt(v, d)}</td>`;
         const txt = k === 7 ? `${Math.round(v * 100)}%` : v.toFixed(d);
         return `<td class="${best[k] !== null && Math.abs(v - best[k]) < 1e-9 ? 'best' : ''}">${txt}</td>`;
-      }).join('') + '</tr>').join('');
+      }).join('') + '</tr>';
+      }).join('');
     document.querySelectorAll('#ladderTable tr[data-id]').forEach((tr) => { tr.onclick = () => { setRung(tr.dataset.id); $('view').scrollIntoView({ behavior: 'smooth' }); }; });
     $('ladderMeta').textContent = `${ladderData.meta.n}회 × ${sn.length} 시나리오 · seed ${ladderData.meta.seed} · ${ladderData.meta.date} · 초록 = 열에서 가장 좋은 값 · "MM과 차이"는 같은 시작점·같은 명령에서 왼쪽 MM과의 평균 차이 · 점프/오프셋은 DB 재생형 단계만 (tools/ladder.mjs)`;
   } else $('ladderMeta').textContent = 'ladder.json 없음 (node tools/ladder.mjs로 생성)';

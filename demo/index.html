@@ -66,6 +66,16 @@
   .rungbar { display: flex; gap: 8px; align-items: center; margin: -2px 0 6px; flex-wrap: wrap; }
   .rungbar label { color: var(--mf); font-size: 12.5px; font-weight: 700; }
   .rungbar select { max-width: 100%; }
+  .rungstrip { margin: 0 0 8px; font-size: 12px; }
+  .rungstrip .rrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 3px; margin-bottom: 4px; }
+  .rungstrip .rlab { color: var(--faint); width: 62px; flex: none; }
+  .rungstrip .rarr { color: var(--faint); }
+  .rchip { font: inherit; font-size: 12px; padding: 2px 7px; border-radius: 11px; border: 1px solid #3c4a47; background: #1c2523; color: #cfe9e4; cursor: pointer; }
+  .rchip.x { border-style: dashed; color: #d9d4c9; background: #23221f; border-color: #4a4740; }
+  .rchip.on { background: var(--mf); color: #10201e; border-color: var(--mf); font-weight: 700; }
+  .rchip b { color: inherit; }
+  table.ladder tr.lgrp td { white-space: normal; background: #1b1f1d; color: #cfcbc2; font-size: 12px; text-align: left; padding-top: 9px; }
+  table.ladder tr.lgrp td b { color: #fff; }
   .rungdesc { font-size: 12.5px; color: #cfcbc2; background: #1f2a28; border-radius: 6px; padding: 6px 9px; margin-bottom: 8px; line-height: 1.5; }
   .tlegend { position: absolute; bottom: 10px; font-size: 12px; color: #e9e6df; background: #000b; border-radius: 6px; padding: 5px 9px; line-height: 1.55; max-width: calc(50% - 28px); pointer-events: none; }
   .tlegend.mm { left: 12px; } .tlegend.mf { left: calc(50% + 12px); }
@@ -178,12 +188,13 @@
       <div class="row"><span>inertialization half-life</span><input type="range" id="rInert" min="0.01" max="0.4" step="0.005"><span class="val" id="vInert"></span></div>
       <div class="row"><span>current bias</span><input type="range" id="rBias" min="0" max="0.5" step="0.01"><span class="val" id="vBias"></span></div>
       <div class="presets"><button id="pMM">MM 기본값 (motionmatching-g1)</button></div>
-      <div class="note">검색 간격 = greedy.html 7단계의 N. half-life ↔ MF의 δ: δ<sub>eq</sub> = 1 − 2<sup>−Δt/h</sup>.</div>
+      <div class="note">검색 간격 = 몇 초마다 DB를 다시 검색할지(사다리 3의 0.15초). half-life ↔ MF의 δ: δ<sub>eq</sub> = 1 − 2<sup>−Δt/h</sup>.</div>
     </details>
   </div>
 
   <div class="panel mf">
-    <div class="rungbar"><label>MF → MM 사다리 단계</label><select id="sRung"></select></div>
+    <div class="rungbar"><label>오른쪽 컨트롤러</label><select id="sRung"></select></div>
+    <div class="rungstrip" id="rungStrip"></div>
     <div class="rungdesc" id="rungDesc"></div>
     <div class="targetbox" id="targetR"></div>
     <h3 id="titleR">Motion Fields: 전환 = 흐름</h3>
@@ -197,15 +208,15 @@
     <div class="cap"><span id="capMixR">이번 프레임 출처 클립 혼합</span><i>Σ a<sub>l</sub> (클립별)</i></div>
     <canvas id="mfMix" style="height:22px"></canvas>
     <div id="logRWrap" style="display:none"><div class="cap"><span>전환 기록 (최근 순)</span><i>시각 · 출발 → 도착 · 점수</i></div><ol class="log" id="mfLog"></ol></div>
-    <details class="settings"><summary>MF 설정 (greedy.html의 단계 재현)</summary>
+    <details class="settings"><summary>MF 세부 설정 (사다리 단계를 직접 조합)</summary>
       <div class="row"><span>reward / V</span><select id="sVariant"></select><span></span></div>
       <div class="row"><span>policy</span><select id="sPolicy"><option value="value">value: R + γV (논문)</option><option value="greedy">greedy: R만 (π_G)</option><option value="passive">passive: a = w</option></select><span></span></div>
-      <div class="row"><span>action 집합</span><select id="sAct"><option value="convex">convex a⁽ʲ⁾ (논문 eq.8)</option><option value="onehot">one-hot e_j (1단계)</option></select><span></span></div>
+      <div class="row"><span>action 집합</span><select id="sAct"><option value="convex">convex a⁽ʲ⁾ (논문 eq.8)</option><option value="onehot">one-hot e_j (이웃 하나만, 사다리 1)</option></select><span></span></div>
       <div class="row"><span>drift δ</span><input type="range" id="rDelta" min="0" max="1" step="0.01"><span class="val" id="vDelta"></span></div>
-      <div class="row"><span>pull 대상</span><select id="sPull"><option value="nearest">최근접 m̄ (논문)</option><option value="chosen">선택한 이웃 j (2단계)</option></select><span></span></div>
-      <div class="presets"><button id="pMF">MF 기본값 (논문)</button><button id="pMF2MM">MF → "매 프레임 MM" (1+2단계)</button></div>
+      <div class="row"><span>pull 대상</span><select id="sPull"><option value="nearest">최근접 m̄ (논문)</option><option value="chosen">선택한 이웃 j (snap, 사다리 1)</option></select><span></span></div>
+      <div class="presets"><button id="pMF">MF 기본값 (논문)</button><button id="pMF2MM">이웃 하나 + snap (사다리 1)</button></div>
       <div class="note">각 reward 변형마다 V를 따로 오프라인 학습했습니다(<code>tools/build_mf.py</code>, δ=0.1, convex action, k=15). policy·action·δ·pull 설정을 바꾸면 V는 그대로라 근사가 됩니다.</div>
-      <div class="note">"MF → 매 프레임 MM" 모드에서는 캐릭터가 항상 정확히 DB 프레임 위에 있습니다(<code>m<sub>t+1</sub> = m<sub>j+1</sub></code>). 하지만 매 프레임 15개 이웃 중 하나로 옮겨 다니고(달리기 8초 테스트에서 240프레임 중 227번 비연속), inertialization도 없어서 떨림이 그대로 보입니다. MM이 7단계(N프레임마다 결정 + current bias)와 inertialization을 두는 이유가 여기서 보입니다.</div>
+      <div class="note">"이웃 하나 + snap" 모드에서는 캐릭터가 항상 정확히 DB 프레임 위에 있습니다(<code>m<sub>t+1</sub> = m<sub>j+1</sub></code>). 하지만 매 프레임 15개 이웃 중 하나로 옮겨 다니고(달리기 8초 테스트에서 240프레임 중 227번 비연속), inertialization도 없어서 떨림이 그대로 보입니다. MM이 inertialization(사다리 2)을 쓰고 N프레임마다만 결정하는(사다리 3, current bias 포함) 이유가 여기서 보입니다.</div>
     </details>
   </div>
 </section>
@@ -217,7 +228,7 @@
 
 <section id="ladder"><div class="panel">
   <h3 style="color:var(--ink);margin:2px 0 6px">MF → MM 사다리: 단계별로 무엇이 달라지나</h3>
-  <div class="sub">greedy.html의 단계를 MF에 하나씩 누적한 컨트롤러들입니다. <b>행을 누르면</b> 오른쪽 화면이 그 단계로 바뀌고 둘 다 같은 시작점에서 다시 시작합니다. 왼쪽은 항상 MM입니다. "4 · 후보를 DB 전체로"에서는 두 화면이 똑같이 움직입니다.</div>
+  <div class="sub"><b>사다리</b>는 MF 원본(0)에서 MM(5)까지 한 번에 한 가지씩 바꾼 컨트롤러들입니다. 각 단계는 앞 단계의 변경을 모두 포함하므로, 두 단계 사이의 차이는 그 한 가지 변경의 효과입니다. 번호는 순서일 뿐이고, 작은 글씨 "유도 N"은 <a href="../greedy.html">수식 유도 페이지</a>에서 같은 변경을 다룬 단계입니다(그 페이지는 수식 순서로 번호를 매겨서 데모 순서와 다릅니다). <b>추가 실험</b>은 사다리 밖에서 한 가지 질문을 확인하는 비교입니다: MF에 MM과 같은 목표를 주면 어떻게 되는지, MM에 MF의 장기 가치 V를 붙이면 어떻게 되는지. <b>행을 누르면</b> 오른쪽 화면이 그 컨트롤러로 바뀌고 둘 다 같은 시작점에서 다시 시작합니다. 왼쪽은 항상 MM입니다. 사다리 5에서는 두 화면이 똑같이 움직입니다.</div>
   <div class="scroll"><table id="ladderTable" class="evt ladder"></table></div>
   <div class="note"><b>추종 목표 열</b>: <span class="sw teal"></span>heading·속도 = 명령 방향 θ*와 명령 속도 v*(+ 이동 방향)를 reward로 쫓고 미래는 V가 반영합니다. <span class="sw red"></span>spring 3점 = MM과 같은 spring/damper가 만든 +0.33/0.66/1.0초 위치·방향 τ̂를 쫓습니다. <b>궤적 추종 오차</b>는 모든 행에서 MM의 τ̂ 기준으로 잰 공통 지표라서, heading·속도 행에게는 직접 최적화한 대상이 아닙니다.</div>
   <div class="note" id="ladderMeta"></div>
@@ -269,7 +280,7 @@
       <li><b>3점 목표를 MM과 완전히 같게 해도(spring 가속도 상태까지 MM과 같은 식으로 추적) 결과가 같습니다.</b> 궤적 추종 0.396 m(가속도 0 근사일 때 0.385 m), 정지 도달률 5%입니다. 화면 오른쪽의 빨간 점 3개가 MF가 쫓는 바로 그 목표이고, 왼쪽 MM의 빨간 점과 같은 식으로 계산됩니다.</li>
       <li>원인(해석): MM의 τ̂는 현재 속도에서 0.2초 half-life로 멈추라고 요구합니다(2.5 m/s면 약 0.7 m 안에 정지). 이걸 만족하는 프레임(이미 서 있거나 급히 멈추는 프레임)은 달리거나 걷는 상태의 kNN 안에 없습니다. MM은 그 프레임으로 <b>점프</b>해서 만족시킵니다. MF는 블렌딩으로 조금씩 다가가야 하는데, τ̂가 현재 속도에 맞춰 같이 줄어들어서 "조금 느려지는 것"에 주는 보상 차이가 작습니다. task reward(|v − v*|)는 매 프레임 속도를 줄이는 쪽에 직접 보상을 줍니다.</li>
       <li>즉 MM의 비용은 <b>점프할 수 있는 컨트롤러를 위한 목표</b>입니다. 목표를 같게 만들어도 MF의 기계(국소 블렌딩)로는 같은 행동이 나오지 않습니다.</li>
-      <li>반대로 같은 비용으로 MM에 V를 더하면(사다리의 "MM + V") 궤적 추종은 MM과 같습니다(0.159 m). 정지·출발은 0.12초로 매우 빨라지지만 급정지에 가깝고, heading 응답은 느려지며(1.43 s vs 1.16 s) 점프는 1.7배 잦아집니다(4.4/s vs 2.65/s). 이 목표 아래에서는 1초 너머의 가치를 더해도 추종 성능이 더 좋아지지 않습니다.</li>
+      <li>반대로 같은 비용으로 MM에 V를 더하면(추가 실험 "MM 비용 + V") 궤적 추종은 MM과 같습니다(0.159 m). 정지·출발은 0.12초로 매우 빨라지지만 급정지에 가깝고, heading 응답은 느려지며(1.43 s vs 1.16 s) 점프는 1.7배 잦아집니다(4.4/s vs 2.65/s). 이 목표 아래에서는 1초 너머의 가치를 더해도 추종 성능이 더 좋아지지 않습니다.</li>
     </ul>
   </div>
 </div></section>
@@ -293,19 +304,19 @@
       <li>매 프레임 이웃 15개가 새로 정해지고(타임라인의 점들), 15개 action 중 Q가 가장 큰 것이 선택됩니다. 한 action은 이웃 하나에 최소 50% 가중치를 줍니다.</li>
       <li>캐릭터 포즈는 DB 프레임이 아니라 <b>이웃 velocity 블렌드의 적분</b>입니다. 고스트는 최근접 DB 프레임(drift 대상)이고, ③의 청록 선이 그 거리 d(m, m̄)입니다. 최근접 이웃이 거의 매 프레임 다른 프레임으로 바뀌기 때문에(초당 약 27번, MM의 재생 프레임은 2.3번), 고스트는 기본적으로 0.075초 평활해서 보여줍니다. 상단 "MF 고스트 평활"을 끄면 원래의 깜빡임이 보입니다.</li>
       <li>④의 청록 영역은 이웃 가중치를 클립별로 합한 혼합 비율입니다. 한 클립에서 다른 클립으로 <b>섞이면서</b> 넘어갑니다.</li>
-      <li>MF 설정에서 one-hot + δ=1 + "선택한 이웃"으로 바꾸면(greedy.html 1·2단계) MF가 "매 프레임 kNN 안에서 점프하는 MM"으로 바뀝니다.</li>
+      <li>MF 설정에서 one-hot + δ=1 + "선택한 이웃"으로 바꾸면(사다리 1과 같은 설정) MF가 "매 프레임 kNN 안에서 점프하는 MM"으로 바뀝니다.</li>
     </ul>
   </div>
   <div class="panel" style="grid-column: 1 / -1"><h3 style="color:var(--ink)">무엇을 추종하나 (목표의 종류)</h3>
     <ul>
-      <li><span class="sw red"></span><b>spring 3점 궤적 τ̂</b>: 조이스틱 명령으로 spring/damper가 만든 +0.33 / 0.66 / 1.0초 뒤의 root 위치와 바라보는 방향입니다. <b>MM</b>(왼쪽), "MF · reward = MM 비용" 단계들, "kNN 안의 MM", "= MM", "MM + V"가 이것을 쫓습니다. 화면에 빨간 점과 막대로 그려집니다.</li>
-      <li><span class="sw teal"></span><b>heading θ* + 속도 v*</b>(+ 이동 방향): 명령 방향과 명령 속도 자체입니다. 기본 <b>MF</b>와 reward 민감도 변형들, 그리고 R+γV로 고르는 DB 재생형 단계(3·7·전역+V)가 이것을 쫓습니다. 화면에 청록 화살표(길이 ∝ v*)로 그려집니다. 이 목표에는 "몇 초 뒤 어디에 있어야 한다"가 없고, 미래는 V가 대신 반영합니다.</li>
+      <li><span class="sw red"></span><b>spring 3점 궤적 τ̂</b>: 조이스틱 명령으로 spring/damper가 만든 +0.33 / 0.66 / 1.0초 뒤의 root 위치와 바라보는 방향입니다. <b>MM</b>(왼쪽), 사다리 4·5, 추가 실험 "MF + MM 비용", "MF + 궤적 비용만", "MM 비용 + V"가 이것을 쫓습니다. 화면에 빨간 점과 막대로 그려집니다.</li>
+      <li><span class="sw teal"></span><b>heading θ* + 속도 v*</b>(+ 이동 방향): 명령 방향과 명령 속도 자체입니다. 기본 <b>MF</b>(사다리 0)와 reward 민감도 변형들, 사다리 1–3, 추가 실험 "전역 + V", "전역 + V + 포즈"가 이것을 쫓습니다. 화면에 청록 화살표(길이 ∝ v*)로 그려집니다. 이 목표에는 "몇 초 뒤 어디에 있어야 한다"가 없고, 미래는 V가 대신 반영합니다.</li>
       <li><span class="sw gray"></span>회색 화살표 = 명령(조이스틱) 방향, <span class="sw white"></span>흰 화살표 = 현재 바라보는 방향입니다. 그래프 ①의 heading 오차와 공정 평가 지표는 목표 종류와 상관없이 같은 명령 기준으로 잽니다.</li>
     </ul>
   </div>
   <div class="panel" style="grid-column: 1 / -1"><h3 style="color:var(--ink)">고스트 종류</h3>
     <ul>
-      <li><b>현재 기준 프레임</b>: MM(DB 재생형 단계 포함)은 지금 재생 중인 DB 프레임(inertialization 오프셋 제외), MF는 최근접 DB 상태 m̄(drift 대상)입니다. 몸과의 차이가 각각 "숨겨진 점프"와 "데이터에서 벗어난 정도"입니다.</li>
+      <li><b>현재 기준 프레임</b>: MM(그리고 DB를 재생하는 사다리 2–5, 추가 실험 "전역 + V" 계열)은 지금 재생 중인 DB 프레임(inertialization 오프셋 제외), MF는 최근접 DB 상태 m̄(drift 대상)입니다. 몸과의 차이가 각각 "숨겨진 점프"와 "데이터에서 벗어난 정도"입니다.</li>
       <li><b>rollout 예측</b>: 컨트롤러 상태를 복제해 <b>지금 명령을 그대로 유지하면</b> 0.33 / 0.66 / 1.0초 뒤 어떤 모습일지 시뮬레이션합니다. 두 방법 모두 결정론적이라 명령이 안 바뀌면 정확히 그대로 됩니다(검증: 오차 0). 바닥 점선은 예측된 root 경로, 작은 고리는 세 시점입니다. 계산이 무거우면 1·3·6 스텝마다 갱신합니다.</li>
       <li><b>데이터 연속</b>: DB에서 다음 30프레임을 그대로 읽어 캐릭터 위치에 붙인 것입니다. MM에게는 <b>지금 재생 중인 클립의 계획</b>, 즉 검색 feature τ(i) 그 자체입니다. 다음 검색에서 점프하면 이 계획은 버려집니다. MF에게는 <b>주도 이웃의 클립</b>이지만, MF는 그 클립을 따라가겠다고 약속하지 않아서 실제 미래와 크게 다를 수 있습니다. MF는 미래를 궤적이 아니라 V(숫자 하나)로만 반영합니다.</li>
     </ul>

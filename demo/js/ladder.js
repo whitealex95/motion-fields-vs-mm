@@ -69,31 +69,54 @@ export class HybridController extends MMController {
   }
 }
 
-// cumulative steps of greedy.html; `kind` decides how the right-hand panel is drawn
+// Controllers selectable on the right.
+//  group 'ladder': MF (0) -> MM (5); each rung keeps every change of the previous one and adds one more.
+//                  `ref` = the matching step(s) of the derivation page greedy.html (its numbering differs).
+//  group 'goal'  : off-ladder experiment, MF with MM's matching cost as reward (same target as MM).
+//  group 'value' : off-ladder experiment, MM's global jumps scored with MF's learned long-term value V.
+export const LADDER_LAST = 5;
+export const GROUPS = {
+  ladder: { name: 'MF → MM 사다리', note: 'MF 원본(0)에서 출발해 한 번에 한 가지씩 바꾸어 MM(5)에 도달합니다. 각 단계는 앞 단계의 변경을 모두 포함합니다.' },
+  goal: { name: '추가 실험 · MF에 MM과 같은 목표', note: '사다리 밖 실험입니다. MF는 그대로 두고 reward만 MM의 매칭 비용으로 바꿔, 목표 차이를 없앤 뒤 방법 차이만 봅니다.' },
+  value: { name: '추가 실험 · MM에 MF의 V 붙이기', note: '사다리 밖 실험입니다. MM의 전역 점프는 그대로 두고, 고르는 점수에 MF가 학습한 장기 가치 V를 씁니다.' },
+};
 export const RUNGS = [
-  { id: 'mf', step: '0', label: 'MF (논문 그대로)', kind: 'mf', mf: { policy: 'value', oneHot: false, pullChosen: false, delta: 0.1 },
-    desc: '매 프레임 kNN 15개의 볼록결합 action 중 R+γV 최대를 고르고, 이웃 velocity 블렌드를 적분합니다. 점프가 없습니다.' },
-  { id: 'snap', step: '1+2', label: 'one-hot + 고른 프레임으로 snap', kind: 'mf', mf: { policy: 'value', oneHot: true, pullChosen: true, delta: 1 },
-    desc: '이웃 하나만 골라 그 다음 DB 프레임으로 순간이동합니다(m_{t+1} = m_{j+1}). 아직 inertialization이 없어서 떨립니다.' },
-  { id: 'idx', step: '3', label: 'DB 재생 + inertialization · kNN·V · 매 프레임', kind: 'mm', h: { cand: 'knn', score: 'value', SEARCH_TIME: 1 / 30 },
-    desc: '상태가 DB 인덱스가 되고, 화면은 inertialization으로 매끄럽게 합니다. 후보는 여전히 kNN 15개, 점수는 R+γV, 매 프레임 결정합니다.' },
-  { id: 'commit', step: '7', label: '+ 0.15초마다 결정 (commit)', kind: 'mm', h: { cand: 'knn', score: 'value', SEARCH_TIME: 0.15 },
-    desc: '결정 사이에는 클립을 그대로 재생합니다. 점프가 초당 25번에서 약 6번으로 줄어듭니다.' },
-  { id: 'localmm', step: '5+6', label: '+ V 대신 1초 궤적 비용 (kNN 안의 MM)', kind: 'mm', h: { cand: 'knn', score: 'traj', SEARCH_TIME: 0.15 },
-    desc: 'V를 버리고 MM의 궤적 비용(φ + τ)으로 고릅니다. 후보가 kNN뿐이라 오히려 나빠집니다. V를 버리려면 전역 점프가 함께 필요합니다.' },
-  { id: 'mm', step: '4', label: '+ 후보를 DB 전체로 = MM', kind: 'mm', h: { cand: 'global', score: 'traj', SEARCH_TIME: 0.15 },
-    desc: '후보를 DB 전체로 넓히면 왼쪽 MM과 프레임 단위로 같아집니다(두 화면이 똑같이 움직임).' },
-  { id: 'mmv', step: '곁가지', label: '전역 후보 + V (포즈 항 없음)', kind: 'mm', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15 },
-    desc: 'MM의 전역 점프에 MF의 R+γV 점수를 씁니다. 지표는 좋지만 포즈 연속성 항이 없어서 큰 점프가 잦습니다.' },
-  { id: 'mfmmc', step: "0'", label: 'MF · reward = MM 매칭 비용', kind: 'mf', variant: 'mmcost', mf: { policy: 'value', oneHot: false, pullChosen: false, delta: 0.1 },
-    desc: 'MF 그대로이되 reward를 MM의 매칭 비용(포즈 φ + 1초 궤적 τ, 같은 feature·같은 spring)으로 바꾸고 V를 다시 학습했습니다. 목표가 MM과 같아서 기계(국소 블렌딩 + V vs 전역 점프)의 차이만 남습니다.' },
-  { id: 'mfmmt', step: "0''", label: 'MF · reward = MM 궤적 비용만 (포즈 항 제외)', kind: 'mf', variant: 'mmtraj', mf: { policy: 'value', oneHot: false, pullChosen: false, delta: 0.1 },
-    desc: "0'에서 포즈 항을 뺀 것입니다. MM은 포즈 비용을 점프할 때 한 번만 내지만 MF는 매 프레임 누적하므로, 포즈 항이 '바뀌지 말라'는 관성 벌점으로 변합니다. 그 효과를 분리해서 봅니다." },
-  { id: 'mmvmmc', step: '곁가지', label: 'MM + V (MM 비용으로 학습한 장기 가치)', kind: 'mm', variant: 'mmcost', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15 },
-    desc: 'MM과 완전히 같은 비용으로 고르되, 1초 너머의 결과를 V로 더합니다: −c(i,j) + γV(j+1). 목표가 같을 때 "장기 가치"만의 효과를 봅니다.' },
-  { id: 'mmvp', step: '곁가지', label: '전역 후보 + V + 포즈 항 (λ=0.1)', kind: 'mm', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15, lambdaPose: 0.1 },
-    desc: '위에 greedy.html 4단계의 포즈 벌점 −λ‖φ(i)−φ(j)‖²를 더합니다. 점프 크기를 MM 수준으로 줄이면서 V의 이점이 남는지 봅니다.' },
+  { id: 'mf', group: 'ladder', n: 0, short: 'MF 원본', label: 'MF 원본 (논문 그대로)', ref: '', kind: 'mf', mf: { policy: 'value', oneHot: false, pullChosen: false, delta: 0.1 },
+    change: '출발점입니다. 논문의 Motion Fields 그대로입니다.',
+    desc: '매 프레임 kNN 15개 이웃을 섞은 action 중 R+γV가 가장 큰 것을 고르고, 이웃들의 velocity를 섞어 적분합니다. 점프가 없습니다.' },
+  { id: 'snap', group: 'ladder', n: 1, short: '이웃 하나 + snap', label: '이웃 하나만 골라 그 프레임으로 이동', ref: '1·2', kind: 'mf', mf: { policy: 'value', oneHot: true, pullChosen: true, delta: 1 },
+    change: '여러 이웃을 섞던 action을 이웃 하나만 고르는 것(one-hot)으로 바꾸고, 섞은 velocity를 적분하는 대신 고른 이웃의 다음 DB 프레임으로 바로 옮깁니다(snap, m<sub>t+1</sub> = m<sub>j+1</sub>).',
+    desc: '아직 inertialization이 없어서 매 프레임 이웃 사이를 건너뛰며 떨립니다.' },
+  { id: 'idx', group: 'ladder', n: 2, short: 'DB 재생', label: 'DB 클립 재생 + inertialization', ref: '3', kind: 'mm', h: { cand: 'knn', score: 'value', SEARCH_TIME: 1 / 30 },
+    change: '상태를 "DB 프레임 번호"로 바꿔 클립을 그대로 재생하고, 건너뛸 때 생기는 포즈 차이는 inertialization으로 부드럽게 지웁니다.',
+    desc: '후보(kNN 15개), 점수(R+γV), 매 프레임 결정은 그대로입니다.' },
+  { id: 'commit', group: 'ladder', n: 3, short: '0.15초마다 결정', label: '0.15초마다만 결정', ref: '7', kind: 'mm', h: { cand: 'knn', score: 'value', SEARCH_TIME: 0.15 },
+    change: '매 프레임 대신 0.15초마다 결정하고, 그 사이에는 클립을 그대로 재생합니다.',
+    desc: '점프가 초당 약 25번에서 약 6번으로 줄어듭니다.' },
+  { id: 'localmm', group: 'ladder', n: 4, short: '궤적 비용', label: 'V 대신 MM의 1초 궤적 비용으로 선택', ref: '5·6', kind: 'mm', h: { cand: 'knn', score: 'traj', SEARCH_TIME: 0.15 },
+    change: '점수를 R+γV에서 MM의 매칭 비용(포즈 φ + 1초 궤적 τ)으로 바꿉니다. 추종 목표도 heading·속도에서 spring 3점 궤적으로 바뀝니다.',
+    desc: '후보가 아직 kNN 15개뿐이라 오히려 나빠집니다. V를 버리려면 다음 단계의 전역 후보가 함께 필요합니다.' },
+  { id: 'mm', group: 'ladder', n: 5, short: '전역 후보 = MM', label: '후보를 DB 전체로 넓힘 = MM', ref: '4', kind: 'mm', h: { cand: 'global', score: 'traj', SEARCH_TIME: 0.15 },
+    change: '후보를 kNN 15개에서 DB 전체로 넓힙니다.',
+    desc: '이제 왼쪽 MM과 프레임 단위로 같습니다. 두 화면이 똑같이 움직입니다.' },
+  { id: 'mfmmc', group: 'goal', short: 'MF + MM 비용', label: 'MF + reward = MM 매칭 비용', variant: 'mmcost', kind: 'mf', mf: { policy: 'value', oneHot: false, pullChosen: false, delta: 0.1 },
+    change: 'MF 원본(사다리 0)에서 reward만 MM의 매칭 비용(포즈 φ + 1초 궤적 τ, 같은 feature·같은 spring)으로 바꾸고 V를 다시 학습했습니다.',
+    desc: '목표가 MM과 같아서 방법(국소 블렌딩 + V vs 전역 점프)의 차이만 남습니다.' },
+  { id: 'mfmmt', group: 'goal', short: 'MF + 궤적 비용만', label: 'MF + reward = MM 궤적 비용만 (포즈 항 제외)', variant: 'mmtraj', kind: 'mf', mf: { policy: 'value', oneHot: false, pullChosen: false, delta: 0.1 },
+    change: '바로 위 실험(MF + MM 비용)에서 포즈 항을 뺐습니다.',
+    desc: "MM은 포즈 비용을 점프할 때 한 번만 내지만 MF는 매 프레임 누적하므로, 포즈 항이 '바뀌지 말라'는 관성 벌점이 됩니다. 그 효과를 분리해서 봅니다." },
+  { id: 'mmv', group: 'value', short: '전역 + V', label: 'MM 전역 점프 + V로 선택', kind: 'mm', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15 },
+    change: '사다리 5(= MM)에서 점수만 MM 비용 대신 MF의 R+γV(heading·속도 reward)로 바꿉니다. 포즈 연속성 항은 없습니다.',
+    desc: '지표는 좋지만 포즈 연속성 항이 없어서 큰 점프가 잦습니다.' },
+  { id: 'mmvp', group: 'value', short: '전역 + V + 포즈', label: 'MM 전역 점프 + V + 포즈 벌점 (λ=0.1)', kind: 'mm', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15, lambdaPose: 0.1 },
+    change: '바로 위 실험(전역 + V)에 포즈 벌점 −λ‖φ(i)−φ(j)‖²를 더합니다.',
+    desc: '점프 크기를 MM 수준으로 줄이면서 V의 이점이 남는지 봅니다.' },
+  { id: 'mmvmmc', group: 'value', short: 'MM 비용 + V', label: 'MM + V (MM 비용으로 학습한 V)', variant: 'mmcost', kind: 'mm', h: { cand: 'global', score: 'value', SEARCH_TIME: 0.15 },
+    change: 'MM과 완전히 같은 비용으로 고르되, 1초 너머의 결과를 V로 더합니다: −c(i,j) + γV(j+1).',
+    desc: '목표가 같을 때 "장기 가치"만의 효과를 봅니다.' },
 ];
+// short tag used in labels / HUD: "사다리 2" or "추가 실험"
+for (const r of RUNGS) r.step = r.group === 'ladder' ? `사다리 ${r.n}` : '추가 실험';
 
 // What a controller is trying to follow ("tracking target"):
 //   'task'  : heading θ* (= command direction) + speed v* (+ movement direction if λ_m > 0), scored by R(+γV)
